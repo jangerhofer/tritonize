@@ -1,0 +1,12 @@
+name = "tritonize"
+main = "src/editor/deploy/worker.ts"
+compatibility_date = "2026-02-26"
+workers_dev = false
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+
+[[routes]]
+pattern = "tritonize.whatmay.be/*"
+custom_domain = true

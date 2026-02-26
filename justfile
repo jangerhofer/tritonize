@@ -9,6 +9,7 @@ alias b := build
 alias t := typecheck
 alias u := test
 alias pp := perf
+alias cfd := cf-deploy
 
 install:
   bun install
@@ -43,10 +44,18 @@ perf-bench:
 perf:
   bun run test:perf
 
+cf-build:
+  bun run cf:build
+
+cf-dev:
+  bun run cf:dev
+
+cf-deploy:
+  bun run cf:deploy
+
 check:
   bun run typecheck
   bun run test
 
 clean:
   rm -rf dist perf-results node_modules
-

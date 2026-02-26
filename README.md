@@ -32,6 +32,19 @@ bun run build
 bun run test:perf
 ```
 
+## Cloudflare Deployment
+
+This repo is configured for Cloudflare Workers static asset hosting.
+
+1. Authenticate once:
+   - `bunx wrangler login`
+2. Deploy:
+   - `bun run cf:deploy`
+3. Route target:
+   - `https://tritonize.whatmay.be`
+
+Config lives in `wrangler.toml`, with static assets served from `dist/` and a Worker fallback to `index.html` for clean URLs.
+
 ## Performance Gate
 
 - `bun run test:perf` builds production assets, serves `perf.html`, and runs a Playwright benchmark.
