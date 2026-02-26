@@ -89,6 +89,7 @@ interface TritonizerParams {
 }
 
 type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif' | 'tiff'
+type PreviewMode = 'filtered' | 'original'
 
 interface PersistedSettings {
   readonly palette: readonly RGB[]
@@ -100,6 +101,7 @@ interface PersistedSettings {
   readonly exportQuality: number
   readonly exportLongEdge: number | null
   readonly exportAllPermutations: boolean
+  readonly previewMode: PreviewMode
 }
 
 const initialPalette: readonly RGB[] = [
@@ -112,6 +114,10 @@ const exportFormats: readonly ExportFormat[] = ['jpeg', 'png', 'webp', 'avif', '
 
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
+}
+
+function isPreviewMode(value: unknown): value is PreviewMode {
+  return value === 'filtered' || value === 'original'
 }
 
 function parseRgbTuple(value: unknown): RGB | null {
@@ -209,6 +215,9 @@ function loadPersistedSettings(): PersistedSettings | null {
         ? Math.round(parsed['exportLongEdge'])
         : null
     const exportAllPermutations = parsed['exportAllPermutations'] === true
+    const previewMode = isPreviewMode(parsed['previewMode'])
+      ? parsed['previewMode']
+      : 'filtered'
 
     return {
       palette,
@@ -220,6 +229,7 @@ function loadPersistedSettings(): PersistedSettings | null {
       exportQuality: quality,
       exportLongEdge,
       exportAllPermutations,
+      previewMode,
     }
   } catch {
     return null
@@ -342,6 +352,15 @@ function createTritonizerPath(
       createdAt: Date.now(),
     },
   ]
+}
+
+function createOriginalPath(state: EditorGraphState): readonly PipelineNode[] {
+  const rootNode = state.nodes.get(state.document.rootNodeId)
+  if (!rootNode) {
+    return []
+  }
+
+  return [rootNode]
 }
 
 function generatePermutations(
@@ -475,6 +494,9 @@ export const EditorRoot: Component = () => {
   )
   const [exportAllPermutations, setExportAllPermutations] =
     createSignal(persistedSettings?.exportAllPermutations ?? false)
+  const [previewMode, setPreviewMode] = createSignal<PreviewMode>(
+    persistedSettings?.previewMode ?? 'filtered'
+  )
   const [previewLimit, setPreviewLimit] = createSignal(
     persistedSettings?.previewLimit ?? PERMUTATION_CARD_LIMIT
   )
@@ -768,7 +790,11 @@ export const EditorRoot: Component = () => {
       const basePalette = normalizePaletteForRender(palette())
       const currentPreviewLimit = Math.max(1, previewLimit())
       const currentPermutationDepth = Math.max(2, previewPermutationDepth())
-      void requestPreview(createTritonizerPath(state, baseParams, basePalette))
+      const previewPath =
+        previewMode() === 'original'
+          ? createOriginalPath(state)
+          : createTritonizerPath(state, baseParams, basePalette)
+      void requestPreview(previewPath)
       const existingCards = permutationCards()
       const shouldBuildCards =
         refreshCards ||
@@ -1078,6 +1104,7 @@ export const EditorRoot: Component = () => {
     const colorState = palette()
     const midpoint = sigmoidMidpoint()
     const strength = sigmoidStrength()
+    const mode = previewMode()
     const limit = previewLimit()
     const depth = previewPermutationDepth()
     const viewport = viewportSize()
@@ -1087,6 +1114,7 @@ export const EditorRoot: Component = () => {
     void colorState
     void midpoint
     void strength
+    void mode
     void limit
     void depth
     void viewport
@@ -1106,6 +1134,7 @@ export const EditorRoot: Component = () => {
       exportQuality: exportQuality(),
       exportLongEdge: exportLongEdge(),
       exportAllPermutations: exportAllPermutations(),
+      previewMode: previewMode(),
     })
   })
 
@@ -1235,6 +1264,7 @@ export const EditorRoot: Component = () => {
     setPalette(initialPalette)
     setSigmoidMidpoint(DEFAULT_SIGMOID_MIDPOINT)
     setSigmoidStrength(DEFAULT_SIGMOID_STRENGTH)
+    setPreviewMode('filtered')
     setPreviewLimit(PERMUTATION_CARD_LIMIT)
     setPreviewPermutationDepth(MAX_PERMUTATION_INPUT)
     setExportFormat('png')
@@ -1536,17 +1566,44 @@ export const EditorRoot: Component = () => {
             </div>
 
             <div class="inline-actions">
-              <button onClick={addColor} disabled={palette().length >= MAX_COLORS}>
+              <div class="compare-toggle" role="group" aria-label="Preview mode">
+                <button
+                  classList={{
+                    'toolbar-action': true,
+                    active: previewMode() === 'original',
+                  }}
+                  onClick={() => setPreviewMode('original')}
+                  disabled={!assetId()}
+                >
+                  Original
+                </button>
+                <button
+                  classList={{
+                    'toolbar-action': true,
+                    active: previewMode() === 'filtered',
+                  }}
+                  onClick={() => setPreviewMode('filtered')}
+                  disabled={!assetId()}
+                >
+                  Filtered
+                </button>
+              </div>
+
+              <button
+                class="toolbar-action"
+                onClick={addColor}
+                disabled={palette().length >= MAX_COLORS}
+              >
                 Add Color
               </button>
-              <button class="subtle" onClick={resetSettingsToDefaults}>
+              <button class="toolbar-action subtle" onClick={resetSettingsToDefaults}>
                 Defaults
               </button>
 
               <div class="advanced-trigger-wrap">
                 <button
                   ref={advancedButtonRef}
-                  class="advanced-trigger"
+                  class="advanced-trigger toolbar-action"
                   onClick={handleAdvancedButtonToggle}
                   aria-haspopup="true"
                   aria-expanded={isAdvancedMenuOpen()}
