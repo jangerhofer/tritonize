@@ -8,5 +8,5 @@ directory = "./dist"
 binding = "ASSETS"
 
 [[routes]]
-pattern = "tritonize.whatmay.be/*"
+pattern = "tritonize.whatmay.be"
 custom_domain = true
