@@ -4,8 +4,8 @@ A type-safe, local-first photo editor rebuilt around a worker-driven render engi
 
 ## What is implemented
 
-- Solid app shell with control panel, viewport, and linear undo/redo UI.
-- Non-destructive operation graph (DAG model with hidden branching).
+- Responsive SolidJS workspace with a photo preview, palette and tone controls, and a filmstrip of variants.
+- Branching history with thumbnails, undo and redo. Press H or select History to restore a step. Editing from an earlier step preserves its other branches.
 - Typed command/history system (`applyOperation`, `undo`, `redo`, `checkout`, `resetToRoot`).
 - Worker render pipeline with WebGL2-first Tritonizer backend and Canvas2D fallback.
 - Runtime boundary validation via `Schema` from `effect`.
@@ -37,11 +37,11 @@ bun run test:perf
 This repo is configured for Cloudflare Workers static asset hosting.
 
 1. Authenticate once:
-   - `bunx wrangler login`
+    - `bunx wrangler login`
 2. Deploy:
-   - `bun run cf:deploy`
+    - `bun run cf:deploy`
 3. Route target:
-   - `https://tritonize.whatmay.be`
+    - `https://tritonize.whatmay.be`
 
 Config lives in `wrangler.toml`, with static assets served from `dist/` and a Worker fallback to `index.html` for clean URLs.
 
@@ -50,18 +50,18 @@ Config lives in `wrangler.toml`, with static assets served from `dist/` and a Wo
 - `bun run test:perf` builds production assets, serves `perf.html`, and runs a Playwright benchmark.
 - The harness benchmarks a 48MP synthetic source (`8000x6000`) with Tritonizer preview and export.
 - Default SLO gates:
-  - Preview p95 <= `120ms`
-  - Export p95 <= `8000ms`
-  - Max long task <= `50ms`
+    - Preview p95 <= `120ms`
+    - Export p95 <= `8000ms`
+    - Max long task <= `50ms`
 - Runtime overrides are supported through env vars:
-  - `PERF_SOURCE_WIDTH`, `PERF_SOURCE_HEIGHT`
-  - `PERF_PREVIEW_WIDTH`, `PERF_PREVIEW_HEIGHT`
-  - `PERF_WARMUP_ITERATIONS`, `PERF_PREVIEW_ITERATIONS`, `PERF_EXPORT_ITERATIONS`
-  - `PERF_PREVIEW_P95_MS`, `PERF_EXPORT_P95_MS`, `PERF_MAX_LONG_TASK_MS`
+    - `PERF_SOURCE_WIDTH`, `PERF_SOURCE_HEIGHT`
+    - `PERF_PREVIEW_WIDTH`, `PERF_PREVIEW_HEIGHT`
+    - `PERF_WARMUP_ITERATIONS`, `PERF_PREVIEW_ITERATIONS`, `PERF_EXPORT_ITERATIONS`
+    - `PERF_PREVIEW_P95_MS`, `PERF_EXPORT_P95_MS`, `PERF_MAX_LONG_TASK_MS`
 - Latest benchmark output is written to `perf-results/latest.json`.
 
 ## Notes
 
-- Persistence is local browser IndexedDB only.
-- Branches are preserved in the model but not yet surfaced as a visual tree.
+- The editor saves settings in browser local storage. History stays in memory for the current image until another image opens successfully or the page reloads.
+- See [the controls and standalone build instructions](DESIGN.md) for keyboard navigation and browser tests.
 - AVIF/TIFF export support is capability-based and browser-dependent.

@@ -11,6 +11,16 @@ import {
 	type Component,
 } from 'solid-js'
 import { createEditorGraphState, type EditorGraphState } from '@/editor/domain'
+import {
+	createEditHistory,
+	currentStep,
+	navigateHistory,
+	palettesMatch,
+	recordEdit,
+	sameEdit,
+	type Edit,
+	type EditHistory,
+} from '@/editor/domain/edit_history'
 import { createAssetId, createNodeId } from '@/editor/domain/ids'
 import { EditorRenderOrchestrator } from '@/editor/engine'
 import {
@@ -20,8 +30,9 @@ import {
 } from '@/editor/export'
 import { decodeUnknownSync } from '@/editor/types/schema_tools'
 import { ExportOptionsSchema } from '@/editor/types/schemas'
-import type { PipelineNode, RGB } from '@/editor/types/domain'
+import type { NodeId, PipelineNode, RGB } from '@/editor/types/domain'
 import { Logo, Icon } from './design_icons'
+import { HistoryDrawer } from './history_drawer'
 import {
 	drawVariant,
 	mapTones,
@@ -271,25 +282,6 @@ function persistSettings(settings: PersistedSettings): void {
 	}
 }
 
-function palettesMatch(left: readonly RGB[], right: readonly RGB[]): boolean {
-	if (left.length !== right.length) {
-		return false
-	}
-
-	return left.every((color, index) => {
-		const other = right[index]
-		if (!other) {
-			return false
-		}
-
-		return (
-			other[0] === color[0] &&
-			other[1] === color[1] &&
-			other[2] === color[2]
-		)
-	})
-}
-
 function hexToRgb(hexColor: string): RGB {
 	const normalized = hexColor.replace('#', '')
 	if (normalized.length !== 6) {
@@ -393,16 +385,13 @@ interface Source {
 	sample: ToneSample
 }
 
-interface Edit extends TritonizerParams {
-	colors: readonly RGB[]
-	basis: readonly RGB[]
-}
-
 const defaultEdit: Edit = {
 	colors: initialPalette,
 	basis: initialPalette,
 	sigmoidMidpoint: DEFAULT_SIGMOID_MIDPOINT,
 	sigmoidStrength: DEFAULT_SIGMOID_STRENGTH,
+	depth: MAX_PERMUTATION_INPUT,
+	limit: PERMUTATION_CARD_LIMIT,
 }
 
 const presets = [
@@ -494,21 +483,27 @@ export const EditorRoot: Component = () => {
 					basis: saved.palette,
 					sigmoidMidpoint: saved.sigmoidMidpoint,
 					sigmoidStrength: saved.sigmoidStrength,
+					limit: saved.previewLimit,
+					depth: saved.previewPermutationDepth,
 				}
 			: defaultEdit
 	)
-	const [back, setBack] = createSignal<Edit[]>([])
-	const [forward, setForward] = createSignal<Edit[]>([])
+	const [timeline, setTimeline] = createSignal<EditHistory>()
+	const [historyOpen, setHistoryOpen] = createSignal(false)
+	const [gesture, setGesture] = createSignal<{
+		key: string
+		label: string
+		detail: string
+	}>()
+	const canUndo = () =>
+		!!timeline() && (!!gesture() || !!currentStep(timeline()!).parentId)
+	const canRedo = () => !gesture() && !!timeline()?.graph.redoStack.length
 	const [mode, setMode] = createSignal<PreviewMode>(
 		saved?.previewMode ?? 'filtered'
 	)
 	const [peek, setPeek] = createSignal(false)
-	const [limit, setLimit] = createSignal(
-		saved?.previewLimit ?? PERMUTATION_CARD_LIMIT
-	)
-	const [depth, setDepth] = createSignal(
-		saved?.previewPermutationDepth ?? MAX_PERMUTATION_INPUT
-	)
+	const limit = createMemo(() => edit().limit)
+	const depth = createMemo(() => edit().depth)
 	const [caps, setCaps] = createSignal<ExportCapabilities>(
 		DEFAULT_EXPORT_CAPABILITIES
 	)
@@ -577,8 +572,7 @@ export const EditorRoot: Component = () => {
 	let dialog!: HTMLDialogElement
 	let settings!: HTMLDivElement
 	let playing = true
-	let lastKey = ''
-	let lastChange = 0
+	let gestureTimer: number | undefined
 	let previewFrame = 0
 	let inFlight = false
 	let pending: {
@@ -597,56 +591,101 @@ export const EditorRoot: Component = () => {
 		map: ReturnType<typeof mapTones>
 	} | null = null
 
-	function update(next: Edit, key = '') {
-		const previous = edit()
-		if (
-			palettesMatch(previous.colors, next.colors) &&
-			previous.sigmoidMidpoint === next.sigmoidMidpoint &&
-			previous.sigmoidStrength === next.sigmoidStrength &&
-			palettesMatch(previous.basis, next.basis)
-		)
-			return
-		const now = performance.now()
+	// Preview every input. Commit one snapshot at the end of the gesture.
+	function finishGesture() {
+		const pending = gesture()
+		if (!pending) return
+		window.clearTimeout(gestureTimer)
 		batch(() => {
-			if (!key || key !== lastKey || now - lastChange > 500)
-				setBack((b) => [...b.slice(-59), previous])
-			lastKey = key
-			lastChange = now
-			setForward([])
+			const previous = timeline()
+			if (previous)
+				setTimeline(
+					recordEdit(previous, edit(), pending.label, pending.detail)
+				)
+			setGesture(undefined)
+		})
+	}
+
+	function update(next: Edit, label: string, detail: string, key = '') {
+		if (sameEdit(next, edit())) return
+		batch(() => {
+			if (gesture()?.key !== key) finishGesture()
 			setMode('filtered')
 			setEdit(next)
+			const previous = timeline()
+			if (!previous) return
+			if (!key) {
+				setTimeline(recordEdit(previous, next, label, detail))
+				return
+			}
+			window.clearTimeout(gestureTimer)
+			if (sameEdit(next, currentStep(previous).edit)) {
+				setGesture(undefined)
+				return
+			}
+			setGesture({ key, label, detail })
+			// Some pickers and scripted inputs omit change. Never split a held slider.
+			gestureTimer = window.setTimeout(() => {
+				if (!document.querySelector('input[type="range"]:active'))
+					finishGesture()
+			}, 500)
 		})
 	}
 
-	function history(undo: boolean) {
-		const from = undo ? back() : forward()
-		const last = from.at(-1)
-		if (!last) return
-		lastKey = ''
+	function history(target: NodeId | 'undo' | 'redo') {
 		batch(() => {
-			if (undo) {
-				setForward([...forward(), edit()])
-				setBack(from.slice(0, -1))
-			} else {
-				setBack([...back(), edit()])
-				setForward(from.slice(0, -1))
-			}
-			setEdit(last)
-			if (activeIndex() < 0) setEdit({ ...last, basis: last.colors })
+			finishGesture()
+			const previous = timeline()
+			if (!previous) return
+			const next = navigateHistory(previous, target)
+			setTimeline(next)
+			setEdit(currentStep(next).edit)
 			setMode('filtered')
 		})
+		list.children[activeIndex()]?.scrollIntoView({
+			block: 'nearest',
+			inline: 'nearest',
+		})
 	}
 
-	function changePalette(next: readonly RGB[], key = '') {
-		update({ ...edit(), colors: next, basis: next }, key)
+	function toggleHistory(open: boolean) {
+		finishGesture()
+		if (open) {
+			if (!timeline()) return
+			setFullView(false)
+			setVariantMenu(false)
+		}
+		setHistoryOpen(open)
+		if (!open) {
+			const triggers = document.querySelectorAll<HTMLButtonElement>(
+				'[aria-controls="edit-history"]'
+			)
+			Array.from(triggers)
+				.find((button) => button.offsetWidth)
+				?.focus({ preventScroll: true })
+		}
+	}
+
+	function changePalette(
+		next: readonly RGB[],
+		label: string,
+		detail = next.length + ' colors',
+		key = ''
+	) {
+		update({ ...edit(), colors: next, basis: next }, label, detail, key)
 		list?.scrollTo({ left: 0 })
 	}
 
-	function colorChange(index: number, hex: string) {
+	function colorChange(index: number, hex: string, continuous = true) {
 		if (!/^#?[\da-f]{6}$/i.test(hex)) return
 		const next = [...colors()]
 		next[index] = hexToRgb(hex)
-		changePalette(next, 'color' + index)
+		changePalette(
+			next,
+			toneLabel(index, next.length) + ' color',
+			rgbToHex(next[index]!).toUpperCase(),
+			continuous ? 'color' + index : ''
+		)
 	}
 
 	function moveColor(from: number, to: number) {
@@ -655,7 +694,11 @@ export const EditorRoot: Component = () => {
 		const [value] = next.splice(from, 1)
 		if (value) {
 			next.splice(to, 0, value)
-			changePalette(next)
+			changePalette(
+				next,
+				'Reordered colors',
+				'Position ' + (from + 1) + ' → ' + (to + 1)
+			)
 		}
 	}
 
@@ -666,7 +709,7 @@ export const EditorRoot: Component = () => {
 		const before = next.at(-2)!
 		const average = (i: 0 | 1 | 2) => Math.round((last[i] + before[i]) / 2)
 		next.splice(next.length - 1, 0, [average(0), average(1), average(2)])
-		changePalette(next)
+		changePalette(next, 'Added color')
 	}
 
 	function reorderStart(e: PointerEvent, i: number) {
@@ -751,6 +794,9 @@ export const EditorRoot: Component = () => {
 			const graph = createEditorGraphState({ assetId: id, width, height })
 			const previous = source()
 			batch(() => {
+				window.clearTimeout(gestureTimer)
+				setGesture(undefined)
+				setTimeline(createEditHistory(graph, edit()))
 				fitImage()
 				setDrawing(true)
 				setSource({ id, graph, url, name, width, height, sample })
@@ -916,7 +962,14 @@ export const EditorRoot: Component = () => {
 	function chooseVariant(index: number) {
 		const next = variants()[index]
 		if (!next) return
-		update({ ...edit(), colors: next })
+		const preset = presets.find(({ colors }) =>
+			palettesMatch(colors, basis())
+		)
+		update(
+			{ ...edit(), colors: next },
+			'Variant ' + (index + 1),
+			preset?.name ?? next.length + ' colors'
+		)
 		setMode('filtered')
 		list.children[index]?.scrollIntoView({
 			block: 'nearest',
@@ -925,18 +978,18 @@ export const EditorRoot: Component = () => {
 	}
 
 	function changeDepthOrLimit(isDepth: boolean, value: number) {
-		batch(() => {
-			setEdit({ ...edit(), basis: colors() })
-			if (isDepth) setDepth(value)
-			else setLimit(value)
-		})
+		const key = isDepth ? 'depth' : 'limit'
+		update(
+			{ ...edit(), basis: colors(), [key]: value },
+			isDepth ? 'Permutation depth' : 'Preview limit',
+			value + (isDepth ? ' colors' : ' variants'),
+			key
+		)
 	}
 
 	function resetAdjustments() {
 		batch(() => {
-			update(defaultEdit)
-			setLimit(PERMUTATION_CARD_LIMIT)
-			setDepth(MAX_PERMUTATION_INPUT)
+			update(defaultEdit, 'Reset adjustments', 'Signal · Default tone')
 			setMode('filtered')
 			fitImage()
 		})
@@ -1007,19 +1060,22 @@ export const EditorRoot: Component = () => {
 	function keyDown(event: KeyboardEvent) {
 		if (dialog.open) return
 		if (event.key === 'Escape') {
-			setVariantMenu(false)
-			setFullView(false)
-			setError('')
+			if (variantMenu()) setVariantMenu(false)
+			else if (fullView()) setFullView(false)
+			else if (historyOpen()) toggleHistory(false)
+			else setError('')
+			return
 		}
 		if (
-			event.target instanceof HTMLInputElement ||
+			(event.target instanceof HTMLInputElement &&
+				!['color', 'range'].includes(event.target.type)) ||
 			event.target instanceof HTMLSelectElement
 		)
 			return
 		if (event.metaKey || event.ctrlKey) {
 			if (event.key.toLowerCase() === 'z') {
 				event.preventDefault()
-				history(!event.shiftKey)
+				history(event.shiftKey ? 'redo' : 'undo')
 			}
 			if (event.key.toLowerCase() === 'o') {
 				event.preventDefault()
@@ -1027,6 +1083,17 @@ export const EditorRoot: Component = () => {
 			}
 			return
 		}
+		if (event.key.toLowerCase() === 'h' && !event.altKey && !event.repeat) {
+			toggleHistory(!historyOpen() || fullView())
+			if (historyOpen())
+				document
+					.querySelector<HTMLButtonElement>(
+						'.history-step[aria-current="step"]'
+					)
+					?.focus({ preventScroll: true })
+			return
+		}
+		if (event.target instanceof HTMLInputElement) return
 		if (
 			event.code === 'Space' &&
 			!(event.target instanceof HTMLButtonElement)
@@ -1043,7 +1110,10 @@ export const EditorRoot: Component = () => {
 		if (event.key === '0') fitImage()
 		if (event.key.toLowerCase() === 'f') setFullView((v) => !v)
 		if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-			if ((event.target as HTMLElement)?.closest('.grip')) return
+			if (
+				(event.target as HTMLElement)?.closest('.grip, .history-drawer')
+			)
+				return
 			event.preventDefault()
 			chooseVariant(
 				(activeIndex() +
@@ -1090,6 +1160,7 @@ export const EditorRoot: Component = () => {
 		})
 		onCleanup(() => {
 			playing = false
+			window.clearTimeout(gestureTimer)
 			cancelAnimationFrame(previewFrame)
 			cancelAnimationFrame(variantFrame)
 			observer.disconnect()
@@ -1123,7 +1194,14 @@ export const EditorRoot: Component = () => {
 		<main
 			class="app"
 			classList={{ focus: fullView() }}
-			data-tab={selectedTab()}
+			data-tab={historyOpen() ? 'History' : selectedTab()}
+			onChange={(event) => {
+				if (
+					event.target instanceof HTMLInputElement &&
+					['range', 'color'].includes(event.target.type)
+				)
+					finishGesture()
+			}}
 			onDragOver={(e) => {
 				if (!e.dataTransfer?.types.includes('Files')) return
 				e.preventDefault()
@@ -1188,11 +1266,26 @@ export const EditorRoot: Component = () => {
 				</div>
 				<div class="actions">
 					<button
+						class="history-toggle"
+						aria-label="History"
+						title="History (H)"
+						aria-keyshortcuts="H"
+						aria-controls="edit-history"
+						aria-expanded={historyOpen() && !fullView()}
+						disabled={!timeline()}
+						onClick={() =>
+							toggleHistory(!historyOpen() || fullView())
+						}
+					>
+						<Icon name="history" size={18} />
+						<span>History</span>
+					</button>
+					<button
 						class="icon"
 						aria-label="Undo"
 						title="Undo (⌘Z)"
-						disabled={!back().length}
-						onClick={() => history(true)}
+						disabled={!canUndo()}
+						onClick={() => history('undo')}
 					>
 						<Icon name="undo" />
 					</button>
@@ -1200,8 +1293,8 @@ export const EditorRoot: Component = () => {
 						class="icon"
 						aria-label="Redo"
 						title="Redo (⇧⌘Z)"
-						disabled={!forward().length}
-						onClick={() => history(false)}
+						disabled={!canRedo()}
+						onClick={() => history('redo')}
 					>
 						<Icon name="redo" />
 					</button>
@@ -1217,6 +1310,17 @@ export const EditorRoot: Component = () => {
 					</button>
 				</div>
 			</header>
+
+			<Show when={historyOpen() && source() && timeline()}>
+				{(state) => (
+					<HistoryDrawer
+						history={state()}
+						sample={source()!.sample}
+						onSelect={history}
+						onClose={() => toggleHistory(false)}
+					/>
+				)}
+			</Show>
 
 			<section class="workbench" aria-label="Image preview">
 				<div
@@ -1379,13 +1483,27 @@ export const EditorRoot: Component = () => {
 				<For each={['Palette', 'Tone', 'Variants']}>
 					{(tab) => (
 						<button
-							aria-pressed={tab === selectedTab()}
-							onClick={() => setSelectedTab(tab)}
+							aria-pressed={
+								!historyOpen() && tab === selectedTab()
+							}
+							onClick={() => {
+								setHistoryOpen(false)
+								setSelectedTab(tab)
+							}}
 						>
 							{tab}
 						</button>
 					)}
 				</For>
+				<button
+					aria-pressed={historyOpen()}
+					aria-expanded={historyOpen()}
+					aria-controls="edit-history"
+					disabled={!timeline()}
+					onClick={() => toggleHistory(!historyOpen())}
+				>
+					History
+				</button>
 			</nav>
 
 			<aside class="inspector" aria-label="Adjustments">
@@ -1411,7 +1529,10 @@ export const EditorRoot: Component = () => {
 								title="Reverse colors"
 								aria-label="Reverse colors"
 								onClick={() =>
-									changePalette([...colors()].reverse())
+									changePalette(
+										[...colors()].reverse(),
+										'Reversed colors'
+									)
 								}
 							>
 								<Icon name="reverse" />
@@ -1552,7 +1673,8 @@ export const EditorRoot: Component = () => {
 										onChange={(e) =>
 											colorChange(
 												i,
-												e.currentTarget.value.trim()
+												e.currentTarget.value.trim(),
+												false
 											)
 										}
 										onBlur={(e) => {
@@ -1583,7 +1705,12 @@ export const EditorRoot: Component = () => {
 											changePalette(
 												colors().filter(
 													(_, j) => i !== j
-												)
+												),
+												'Removed ' +
+													toneLabel(
+														i,
+														colors().length
+													).toLowerCase()
 											)
 										}
 									>
@@ -1603,7 +1730,11 @@ export const EditorRoot: Component = () => {
 										title={preset.name}
 										aria-pressed={i() === activePreset()}
 										onClick={() =>
-											changePalette(preset.colors)
+											changePalette(
+												preset.colors,
+												preset.name,
+												'Preset'
+											)
 										}
 									>
 										<Mosaic colors={preset.colors} />
@@ -1624,11 +1755,17 @@ export const EditorRoot: Component = () => {
 							aria-label="Reset tone"
 							title="Reset tone"
 							onClick={() =>
-								update({
-									...edit(),
-									sigmoidMidpoint: DEFAULT_SIGMOID_MIDPOINT,
-									sigmoidStrength: DEFAULT_SIGMOID_STRENGTH,
-								})
+								update(
+									{
+										...edit(),
+										sigmoidMidpoint:
+											DEFAULT_SIGMOID_MIDPOINT,
+										sigmoidStrength:
+											DEFAULT_SIGMOID_STRENGTH,
+									},
+									'Reset tone',
+									'Default midpoint and strength'
+								)
 							}
 						>
 							<Icon name="reset" size={16} />
@@ -1670,6 +1807,8 @@ export const EditorRoot: Component = () => {
 						onInput={(value) =>
 							update(
 								{ ...edit(), sigmoidMidpoint: value },
+								'Midpoint',
+								keepTwo(value),
 								'midpoint'
 							)
 						}
@@ -1684,6 +1823,8 @@ export const EditorRoot: Component = () => {
 						onInput={(value) =>
 							update(
 								{ ...edit(), sigmoidStrength: value },
+								'Strength',
+								keepTwo(value),
 								'strength'
 							)
 						}

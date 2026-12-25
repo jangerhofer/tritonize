@@ -11,6 +11,8 @@ const paths = {
 	check: 'M4 12l5 5 11-11',
 	undo: 'M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-2',
 	redo: 'M16 4l5 5-5 5M21 9H10a6 6 0 0 0 0 12h2',
+	history: 'M3 4v5h5M3.4 9a9 9 0 1 1 .2 6.5M12 7v5l3.4 2',
+	branch: 'M6 6v12M18 6v1a5 5 0 0 1-5 5h-2a5 5 0 0 0-5 5M4 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm12 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM4 20a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z',
 	reset: 'M3 5v5h5M3.2 10A9 9 0 1 1 4 16',
 	reverse: 'M4 8h16l-4-4m4 12H4l4 4',
 	sliders:

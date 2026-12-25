@@ -11,10 +11,14 @@ The desktop keeps the image, tone controls, palette and six default orderings vi
 - Press Left or Right to move between variants. Variant settings control how many to show and which colors change places.
 - Hold the eye button or backslash to compare with the original. The Original and Filtered buttons change the persistent view.
 - Use + and − to zoom, 0 to fit, and F to hide the tools. Drag a zoomed image to pan.
-- Command/Ctrl + Z undoes a palette or tone change. Add Shift to redo.
+- Press H or select History to see edits to the open photo. Select a step to restore the palette, tone and variant settings. Use Up and Down to move through the list, Home and End to jump to either end, and Escape to close the drawer.
+- Editing from an earlier step starts a new branch. Each branch shows the number of its parent step. Latest returns to the most recently created step.
+- Command/Ctrl + Z undoes an edit. Add Shift to redo along the last selected branch.
 - Export downloads the filtered image. The batch option downloads each displayed variant separately. The browser may ask to allow multiple downloads.
 
 ## Rendering
+
+History lives in memory for the current photo. A completed slider drag counts as one edit. View controls and export options do not create entries. Opening another photo successfully or reloading the page starts a new history with the current settings. A failed import leaves the tree intact.
 
 The preview uses the existing WebGL2 worker with a Canvas 2D fallback. The editor publishes an image only after loading succeeds, releases the previous image, and keeps at most one main request in flight. A new input replaces the pending request. A fixed workspace avoids resizing the canvas on every frame as controls appear.
 

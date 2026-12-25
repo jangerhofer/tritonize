@@ -1,0 +1,259 @@
+.history-toggle {
+	color: #c9c9cf;
+	font-size: 12px;
+	height: 30px;
+	padding: 0 9px;
+	margin-right: 7px;
+}
+button.history-toggle[aria-expanded='true'] {
+	background: #ff745719;
+	color: #ff917a;
+}
+.history-drawer {
+	grid-area: history;
+	display: flex;
+	flex-direction: column;
+	background: var(--surface);
+	border-right: 1px solid var(--line);
+	min-width: 0;
+	min-height: 0;
+	animation: reveal-history 150ms ease-out;
+}
+@keyframes reveal-history {
+	from {
+		opacity: 0;
+		transform: translateX(-8px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.history-drawer {
+		animation: none;
+	}
+}
+.history-top {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	padding: 18px 13px 16px 20px;
+	border-bottom: 1px solid var(--line);
+}
+.history-top > div {
+	flex: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+.history-top span,
+.history-tip {
+	font-size: 11.5px;
+	color: var(--muted);
+}
+.history-latest {
+	padding: 7px 9px;
+	font-size: 11.5px;
+	color: #d7d7dc;
+	border: 1px solid #424246;
+}
+.history-list {
+	list-style: none;
+	margin: 0;
+	padding: 10px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scroll-padding: 10px;
+	scrollbar-width: thin;
+	scrollbar-color: #494950 transparent;
+}
+.history-step {
+	display: flex;
+	justify-content: flex-start;
+	width: 100%;
+	height: 60px;
+	padding: 0 10px 0 8px;
+	gap: 10px;
+	text-align: left;
+	font-weight: 400;
+}
+.history-step[aria-current='step'] {
+	background: #ff745715;
+	box-shadow: inset 0 0 0 1px #ff745767;
+}
+.history-lines circle {
+	fill: #85858d;
+	stroke: var(--surface);
+	stroke-width: 1.5;
+}
+.history-lines {
+	overflow: visible;
+}
+.on-path .history-lines circle {
+	fill: var(--accent);
+}
+[aria-current='step'] .history-lines circle {
+	stroke: var(--accent);
+	stroke-width: 2;
+	fill: var(--surface);
+	r: 4.5px;
+}
+.history-thumb {
+	width: 46px;
+	height: 36px;
+	object-fit: cover;
+	border-radius: 5px;
+	flex-shrink: 0;
+	outline: 1px solid #ffffff12;
+}
+.history-description {
+	flex: 1;
+	min-width: 0;
+}
+.history-description strong,
+.history-description small > span:last-child {
+	display: block;
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+.history-description strong {
+	font-weight: 520;
+	font-size: 12.5px;
+	line-height: 1.4;
+}
+.history-description small,
+.history-origin {
+	display: flex;
+	align-items: center;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.4;
+	gap: 6px;
+	font-variant-numeric: tabular-nums;
+}
+.history-description small {
+	margin-top: 2px;
+}
+.history-origin {
+	gap: 3px;
+	border-right: 1px solid #ffffff29;
+	padding-right: 6px;
+	color: #d3d3db;
+}
+.history-number {
+	color: #9a9aa4;
+	font: 11px var(--mono);
+}
+[aria-current='step'] .history-number {
+	color: #ff9a85;
+}
+.history-tip {
+	margin-top: auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	line-height: 1.5;
+	border-top: 1px solid var(--line);
+	padding: 16px 20px;
+}
+.app.focus .history-drawer {
+	display: none;
+}
+/* The canvas changes size once. Only the drawer itself animates. */
+@media (min-width: 1060px) and (min-height: 511px) {
+	.app[data-tab='History']:not(.focus) {
+		grid-template-columns: clamp(266px, 21vw, 338px) minmax(0, 1fr) clamp(
+				318px,
+				24vw,
+				380px
+			);
+		grid-template-areas: 'top top top' 'history stage inspector' 'history variants inspector';
+	}
+	.app[data-tab='History'] .size svg {
+		display: none;
+	}
+	.app[data-tab='History'] .peek span {
+		display: none;
+	}
+}
+@media (min-width: 801px) and (max-width: 1059px) and (min-height: 511px) {
+	.app[data-tab='History'] .inspector {
+		display: none;
+	}
+	.history-drawer {
+		grid-area: inspector;
+		border-left: 1px solid var(--line);
+		border-right: none;
+	}
+	.history-toggle span {
+		display: none;
+	}
+	.history-toggle {
+		padding: 0 6px;
+	}
+}
+@media (max-width: 800px), (max-height: 510px) and (orientation: landscape) {
+	.history-toggle {
+		display: none;
+	}
+	.app .mobile-tabs {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+	.history-drawer {
+		grid-area: tools;
+		border: none;
+		padding-bottom: env(safe-area-inset-bottom);
+		animation-name: reveal-history-mobile;
+	}
+	.history-top {
+		padding: 4px 10px 4px 18px;
+	}
+	.history-top .icon {
+		width: 36px;
+		height: 36px;
+	}
+	.history-top h2 {
+		display: none;
+	}
+	.history-top span {
+		font-size: 12px;
+	}
+	.history-list {
+		padding: 3px 9px;
+	}
+	.history-tip {
+		padding: 9px 18px;
+	}
+	.history-step {
+		gap: 8px;
+	}
+}
+@keyframes reveal-history-mobile {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+@media (min-width: 1060px) and (max-width: 1170px) {
+	.app[data-tab='History'] .size {
+		font-size: 10px;
+	}
+	.app[data-tab='History'] .status {
+		gap: 3px;
+		padding-inline: 10px;
+	}
+	.app[data-tab='History'] .zoom-tools .separator {
+		margin: 0;
+	}
+	.app[data-tab='History'] .view-tools {
+		gap: 2px;
+	}
+}
+@media (min-width: 1060px) and (max-width: 1360px),
+	(max-height: 510px) and (orientation: landscape) {
+	.history-step {
+		gap: 7px;
+		padding-inline: 5px 7px;
+	}
+	.history-thumb {
+		width: 40px;
+		height: 33px;
+	}
+}

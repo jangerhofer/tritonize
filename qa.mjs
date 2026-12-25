@@ -132,6 +132,12 @@ try {
     '400×300 PNG export and two batch PNG downloads',
     downloads.map((x) => x.suggestedFilename())
   )
+  await button('History').click()
+  const steps = p.locator('.history-step')
+  const step = (index) => p.locator('[data-step="' + index + '"]')
+  const activeStep = () => p.locator('.history-step[aria-current=step]').getAttribute('data-step')
+  const previousCount = await steps.count()
+  assert(previousCount > 2)
   await p
     .locator('input[type=file]')
     .setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
@@ -148,11 +154,15 @@ try {
   await button('Dismiss').click()
   await ready()
   assert.equal(await p.locator('.filename').textContent(), 'World Cup.jpg')
+  assert.equal(await steps.count(), previousCount)
   await p.locator('input[type=file]').setInputFiles('public/bsampleImage.jpg')
   await p.waitForFunction(
     () => document.querySelector('.filename')?.textContent === 'bsampleImage.jpg'
   )
   await ready()
+  assert.equal(await steps.count(), 1)
+  assert.equal(await button('Undo').isDisabled(), true)
+  await button('Close history').click()
   const sample = [...fs.readFileSync('public/ksampleImage.jpg')]
   await p.evaluate((bytes) => {
     const dt = new DataTransfer()
@@ -177,6 +187,53 @@ try {
   await button('Reset adjustments').click()
   await p.waitForFunction(() => document.querySelectorAll('.variant').length === 6)
   pass('Empty launch, settings persistence, sample restore')
+  await p.keyboard.press('h')
+  assert.equal(await activeStep(), '1')
+  await step(0).click()
+  assert.equal(await p.locator('.variant').count(), 2)
+  await button('Redo').click()
+  assert.equal(await p.locator('.variant').count(), 6)
+  await button('Lagoon').click()
+  const midpoint = p.getByRole('slider', { name: 'Midpoint' })
+  const track = await midpoint.boundingBox()
+  await p.mouse.move(track.x + track.width * 0.46, track.y + track.height / 2)
+  await p.mouse.down()
+  await p.mouse.move(track.x + track.width * 0.58, track.y + track.height / 2, {steps: 10})
+  await p.waitForTimeout(580)
+  await p.mouse.move(track.x + track.width * 0.72, track.y + track.height / 2, {steps: 10})
+  await p.mouse.up()
+  const editedMidpoint = await midpoint.inputValue()
+  assert.notEqual(editedMidpoint, '0.46')
+  assert.equal(await steps.count(), 4, 'One paused slider drag is one history step')
+  await button('Variant 4').click()
+  const variantHex = await hex()
+  await step(2).click()
+  assert.equal(await midpoint.inputValue(), '0.46')
+  await button('Iris').click()
+  await button('Reverse colors').click()
+  await button('Undo').click()
+  await button('Marigold').click()
+  assert.equal(await steps.count(), 8)
+  assert.equal(await activeStep(), '7')
+  assert.equal(await step(5).getAttribute('data-parent'), '2')
+  assert.equal(await step(7).getAttribute('data-parent'), '5')
+  assert.match(await p.locator('.history-top').innerText(), /3 branches/)
+  await step(4).click()
+  assert.equal(await hex(), variantHex)
+  assert.equal(await midpoint.inputValue(), editedMidpoint)
+  assert.equal(await current(), 'Variant 4')
+  await step(2).click()
+  await p.keyboard.press('Meta+Shift+z')
+  assert.equal(await activeStep(), '3')
+  await button('Redo').click()
+  assert.equal(await activeStep(), '4')
+  await button('Go to latest edit').click()
+  assert.equal(await activeStep(), '7')
+  await step(7).press('ArrowUp')
+  assert.equal(await activeStep(), '6')
+  await p.keyboard.press('Escape')
+  assert.equal(await steps.count(), 0)
+  pass('History groups a paused drag, restores nested branches, and follows the chosen redo path')
   const widths = [
     [320, 568],
     [320, 590],
@@ -238,6 +295,20 @@ try {
       await p.screenshot({ path: 'popover-' + width + '.png', scale: 'css' })
     await p.keyboard.press('Escape')
     if (mobile) await button('Palette').click()
+    await button('History').click()
+    await p.waitForFunction(() => {
+      const list = document.querySelector('.history-list')
+      const selected = list.querySelector('[aria-current=step]').getBoundingClientRect()
+      const frame = list.getBoundingClientRect()
+      return selected.height > 0 && frame.top <= selected.top + 1 &&
+        frame.bottom >= selected.bottom - 1 && list.scrollWidth <= list.clientWidth &&
+        frame.left >= -1 && frame.right <= innerWidth + 1
+    })
+    await step(5).click()
+    assert.equal(await activeStep(), '5')
+    await button('Go to latest edit').click()
+    assert.equal(await activeStep(), '7')
+    await button('Close history').click()
     const overflow = await p
       .locator('.inspector')
       .evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight])
@@ -246,7 +317,7 @@ try {
   }
   if (!failed)
     pass(
-      'Variant settings and header remain on screen across 14 mobile, tablet and desktop viewports'
+      'History, variant settings and header fit across 14 mobile, tablet and desktop viewports'
     )
   assert.deepEqual(errors, [])
   assert.deepEqual(requests, [])
