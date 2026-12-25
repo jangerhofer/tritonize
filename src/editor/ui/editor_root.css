@@ -106,6 +106,7 @@ h3 {
 	font-size: 12.5px;
 }
 .compare {
+	position: relative;
 	box-shadow:
 		0 1px #ffffff08,
 		inset 0 1px 3px #0003;
@@ -113,7 +114,7 @@ h3 {
 	background: #151517;
 	padding: 3px;
 }
-.compare button {
+.compare > button {
 	font-size: 12px;
 	height: 28px;
 	min-width: 80px;
@@ -121,12 +122,56 @@ h3 {
 	color: var(--muted);
 	border-radius: 6px;
 }
-.compare button[aria-pressed='true'] {
+.compare > button[aria-pressed='true'] {
 	color: white;
 	background: #3a3a3f;
 	box-shadow:
 		0 1px 3px #0006,
 		inset 0 1px #ffffff0f;
+}
+.compare > button[aria-describedby='effect-tip'] {
+	color: #ff9984;
+}
+.effect-tip {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	padding-left: 7px;
+	gap: 2px;
+	white-space: nowrap;
+	font-size: 12px;
+	color: #e2e2e6;
+	background: #303034;
+	border: 1px solid #49494e;
+	border-radius: 9px;
+	box-shadow: 0 3px 12px #0004;
+}
+.effect-tip::before {
+	content: '';
+	position: absolute;
+	top: -5px;
+	left: 65%;
+	width: 8px;
+	height: 8px;
+	background: inherit;
+	border-left: inherit;
+	border-top: inherit;
+	transform: rotate(45deg);
+}
+.effect-tip button {
+	height: 29px;
+	width: 30px;
+	color: #c7c7cd;
+}
+.effect-tip span button {
+	width: auto;
+	padding: 0 4px;
+	font-weight: 620;
+	color: #ff9984;
 }
 .actions {
 	justify-self: end;
@@ -179,6 +224,10 @@ button.primary:not(:disabled):active {
 	display: flex;
 	align-items: center;
 	justify-content: center;
+}
+/* Keep the image still when the first-visit tip disappears. */
+.first-visit .bounds {
+	top: clamp(28px, 3.8vh, 48px);
 }
 .stage[data-panning='true'] {
 	cursor: grab;
@@ -886,7 +935,7 @@ input[type='color'] {
 		width: 33px;
 		padding: 0;
 	}
-	.compare button {
+	.compare > button {
 		height: 27px;
 		min-width: 65px;
 		font-size: 11.5px;
@@ -936,6 +985,9 @@ input[type='color'] {
 	}
 	.bounds {
 		inset: 15px 16px 6px;
+	}
+	.first-visit .bounds {
+		top: 34px;
 	}
 	.mobile-tabs {
 		grid-area: tabs;
@@ -1097,7 +1149,7 @@ input[type='color'] {
 	.brand-mark {
 		width: 23px;
 	}
-	.compare button {
+	.compare > button {
 		min-width: 60px;
 		font-size: 11px;
 	}
@@ -1116,9 +1168,23 @@ input[type='color'] {
 }
 @media (max-height: 510px) and (orientation: landscape) {
 	.app {
-		grid-template-columns: minmax(0, 1fr) 280px;
+		--tools-width: 280px;
+		grid-template-columns: minmax(0, 1fr) var(--tools-width);
 		grid-template-rows: 48px 38px minmax(0, 1fr);
 		grid-template-areas: 'top top' 'stage tabs' 'stage tools';
+	}
+	.top {
+		position: relative;
+	}
+	.compare {
+		position: static;
+	}
+	.effect-tip {
+		top: calc(100% + 3px);
+		left: calc((100% - var(--tools-width)) / 2);
+	}
+	.effect-tip::before {
+		display: none;
 	}
 	.mobile-tabs {
 		display: grid;
@@ -1130,6 +1196,9 @@ input[type='color'] {
 	}
 	.bounds {
 		inset: 10px;
+	}
+	.first-visit .bounds {
+		top: 38px;
 	}
 	.variants,
 	.inspector {
@@ -1221,7 +1290,7 @@ input[type='color'] {
 		height: 36px;
 		min-width: 35px;
 	}
-	.compare button {
+	.compare > button {
 		height: 31px;
 	}
 	.tone-row {
@@ -1402,6 +1471,11 @@ input[type='color'] {
 	}
 	.presets > div {
 		gap: 7px;
+	}
+}
+@media (max-width: 530px) and (orientation: landscape) {
+	.effect-tip span span {
+		display: none;
 	}
 }
 @media (max-height: 510px) and (max-width: 700px) and (orientation: landscape) {

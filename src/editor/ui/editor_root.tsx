@@ -116,7 +116,7 @@ interface PersistedSettings {
 	readonly exportQuality: number
 	readonly exportLongEdge: number | null
 	readonly exportAllPermutations: boolean
-	readonly previewMode: PreviewMode
+	readonly effectTipSeen: boolean
 }
 
 const initialPalette: readonly RGB[] = [
@@ -135,10 +135,6 @@ const exportFormats: readonly ExportFormat[] = [
 
 function clampNumber(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value))
-}
-
-function isPreviewMode(value: unknown): value is PreviewMode {
-	return value === 'filtered' || value === 'original'
 }
 
 function parseRgbTuple(value: unknown): RGB | null {
@@ -246,10 +242,6 @@ function loadPersistedSettings(): PersistedSettings | null {
 				? Math.round(parsed['exportLongEdge'])
 				: null
 		const exportAllPermutations = parsed['exportAllPermutations'] === true
-		const previewMode = isPreviewMode(parsed['previewMode'])
-			? parsed['previewMode']
-			: 'filtered'
-
 		return {
 			palette,
 			sigmoidMidpoint: midpoint,
@@ -260,7 +252,7 @@ function loadPersistedSettings(): PersistedSettings | null {
 			exportQuality: quality,
 			exportLongEdge,
 			exportAllPermutations,
-			previewMode,
+			effectTipSeen: parsed['effectTipSeen'] === true,
 		}
 	} catch {
 		return null
@@ -475,7 +467,11 @@ export const EditorRoot: Component = () => {
 	const [opening, setOpening] = createSignal(false)
 	const [error, setError] = createSignal('')
 	const [dropping, setDropping] = createSignal(false)
-	const [selectedTab, setSelectedTab] = createSignal('Palette')
+	const firstVisit = !saved?.effectTipSeen
+	const [selectedTab, setSelectedTab] = createSignal(
+		firstVisit ? 'Variants' : 'Palette'
+	)
+	const [showTip, setShowTip] = createSignal(firstVisit)
 	const [edit, setEdit] = createSignal<Edit>(
 		saved
 			? {
@@ -498,9 +494,7 @@ export const EditorRoot: Component = () => {
 	const canUndo = () =>
 		!!timeline() && (!!gesture() || !!currentStep(timeline()!).parentId)
 	const canRedo = () => !gesture() && !!timeline()?.graph.redoStack.length
-	const [mode, setMode] = createSignal<PreviewMode>(
-		saved?.previewMode ?? 'filtered'
-	)
+	const [mode, setMode] = createSignal<PreviewMode>('original')
 	const [peek, setPeek] = createSignal(false)
 	const limit = createMemo(() => edit().limit)
 	const depth = createMemo(() => edit().depth)
@@ -529,7 +523,11 @@ export const EditorRoot: Component = () => {
 	const [variantMenu, setVariantMenu] = createSignal(false)
 	const [fullView, setFullView] = createSignal(false)
 	const colors = createMemo(() => edit().colors)
-	const original = () => peek() || mode() === 'original'
+	const original = () =>
+		peek() ? mode() === 'filtered' : mode() === 'original'
+	const waitingForFilter = () => drawing() && !original()
+	const tipVisible = () =>
+		showTip() && !!source() && !peek() && !fullView() && !historyOpen()
 	const busy = () => opening() || Boolean(progress())
 	const basis = createMemo(() => edit().basis)
 	const length = createMemo(() => colors().length)
@@ -544,7 +542,9 @@ export const EditorRoot: Component = () => {
 		])
 	})
 	const activeIndex = createMemo(() =>
-		variants().findIndex((row) => palettesMatch(row, colors()))
+		mode() === 'original'
+			? -1
+			: variants().findIndex((row) => palettesMatch(row, colors()))
 	)
 	const activePreset = () =>
 		presets.findIndex((preset) => palettesMatch(preset.colors, colors()))
@@ -566,6 +566,7 @@ export const EditorRoot: Component = () => {
 	const sliderDepthMax = () =>
 		Math.min(colors().length, MAX_PERMUTATION_INPUT)
 	let file!: HTMLInputElement
+	let filteredButton!: HTMLButtonElement
 	let canvas!: HTMLCanvasElement
 	let stage!: HTMLDivElement
 	let list!: HTMLDivElement
@@ -606,11 +607,22 @@ export const EditorRoot: Component = () => {
 		})
 	}
 
+	function applyEffect() {
+		setMode('filtered')
+		setShowTip(false)
+	}
+
+	function dismissTip() {
+		setShowTip(false)
+		filteredButton.focus({ preventScroll: true })
+	}
+
 	function update(next: Edit, label: string, detail: string, key = '') {
-		if (sameEdit(next, edit())) return
 		batch(() => {
+			// Choosing the current preset or first variant still applies it.
+			applyEffect()
+			if (sameEdit(next, edit())) return
 			if (gesture()?.key !== key) finishGesture()
-			setMode('filtered')
 			setEdit(next)
 			const previous = timeline()
 			if (!previous) return
@@ -638,9 +650,11 @@ export const EditorRoot: Component = () => {
 			const previous = timeline()
 			if (!previous) return
 			const next = navigateHistory(previous, target)
+			if (next === previous && (target === 'undo' || target === 'redo'))
+				return
 			setTimeline(next)
 			setEdit(currentStep(next).edit)
-			setMode('filtered')
+			applyEffect()
 		})
 		list.children[activeIndex()]?.scrollIntoView({
 			block: 'nearest',
@@ -802,6 +816,8 @@ export const EditorRoot: Component = () => {
 				window.clearTimeout(gestureTimer)
 				setGesture(undefined)
 				setTimeline(createEditHistory(graph, edit()))
+				setMode('original')
+				setPeek(false)
 				fitImage()
 				setDrawing(true)
 				setSource({ id, graph, url, name, width, height, sample })
@@ -948,7 +964,7 @@ export const EditorRoot: Component = () => {
 			sigmoidStrength: edit().sigmoidStrength,
 			previewLimit: limit(),
 			previewPermutationDepth: depth(),
-			previewMode: mode(),
+			effectTipSeen: !showTip() || !!source(),
 			exportFormat: format(),
 			exportQuality: quality(),
 			exportLongEdge: longEdge(),
@@ -964,6 +980,13 @@ export const EditorRoot: Component = () => {
 		})
 	}
 
+	function stepVariant(direction: -1 | 1) {
+		const count = variants().length
+		const index = activeIndex()
+		const start = index < 0 && direction < 0 ? 0 : index
+		chooseVariant((start + count + direction) % count)
+	}
+
 	function chooseVariant(index: number) {
 		const next = variants()[index]
 		if (!next) return
@@ -975,7 +998,6 @@ export const EditorRoot: Component = () => {
 			'Variant ' + (index + 1),
 			preset?.name ?? next.length + ' colors'
 		)
-		setMode('filtered')
 		list.children[index]?.scrollIntoView({
 			block: 'nearest',
 			inline: 'nearest',
@@ -995,7 +1017,6 @@ export const EditorRoot: Component = () => {
 	function resetAdjustments() {
 		batch(() => {
 			update(defaultEdit, 'Reset adjustments', 'Signal · Default tone')
-			setMode('filtered')
 			fitImage()
 		})
 	}
@@ -1068,7 +1089,8 @@ export const EditorRoot: Component = () => {
 			if (variantMenu()) setVariantMenu(false)
 			else if (fullView()) setFullView(false)
 			else if (historyOpen()) toggleHistory(false)
-			else setError('')
+			else if (error()) setError('')
+			else if (tipVisible()) dismissTip()
 			return
 		}
 		if (
@@ -1120,12 +1142,7 @@ export const EditorRoot: Component = () => {
 			)
 				return
 			event.preventDefault()
-			chooseVariant(
-				(activeIndex() +
-					variants().length +
-					(event.key === 'ArrowRight' ? 1 : -1)) %
-					variants().length
-			)
+			stepVariant(event.key === 'ArrowRight' ? 1 : -1)
 		}
 	}
 
@@ -1198,7 +1215,7 @@ export const EditorRoot: Component = () => {
 	return (
 		<main
 			class="app"
-			classList={{ focus: fullView() }}
+			classList={{ focus: fullView(), 'first-visit': firstVisit }}
 			data-tab={historyOpen() ? 'History' : selectedTab()}
 			onChange={(event) => {
 				if (
@@ -1262,12 +1279,39 @@ export const EditorRoot: Component = () => {
 						Original
 					</button>
 					<button
+						ref={filteredButton}
 						aria-pressed={!original()}
-						onClick={() => setMode('filtered')}
+						aria-describedby={
+							tipVisible() ? 'effect-tip' : undefined
+						}
+						onClick={applyEffect}
 						disabled={!source()}
 					>
 						Filtered
 					</button>
+					<Show when={tipVisible()}>
+						<div class="effect-tip">
+							<span id="effect-tip">
+								<button
+									onClick={() => {
+										applyEffect()
+										filteredButton.focus({
+											preventScroll: true,
+										})
+									}}
+								>
+									Apply effect
+								</button>
+								<span> or choose a variant</span>
+							</span>
+							<button
+								aria-label="Dismiss tip"
+								onClick={dismissTip}
+							>
+								<Icon name="close" size={15} />
+							</button>
+						</div>
+					</Show>
 				</div>
 				<div class="actions">
 					<button
@@ -1337,7 +1381,9 @@ export const EditorRoot: Component = () => {
 					<div class="bounds" ref={stage}>
 						<div
 							class="art"
-							classList={{ unseen: !source() || drawing() }}
+							classList={{
+								unseen: !source() || waitingForFilter(),
+							}}
 							style={{
 								width: fit().w + 'px',
 								height: fit().h + 'px',
@@ -1389,7 +1435,7 @@ export const EditorRoot: Component = () => {
 							</button>
 						</div>
 					</Show>
-					<Show when={opening() || drawing()}>
+					<Show when={opening() || waitingForFilter()}>
 						<div role="status" class="loading">
 							Opening image…
 						</div>
@@ -1442,7 +1488,11 @@ export const EditorRoot: Component = () => {
 						<button
 							class="peek"
 							aria-label="Hold to compare"
-							title="Hold to see original (backslash)"
+							title={
+								mode() === 'original'
+									? 'Hold to see filtered (backslash)'
+									: 'Hold to see original (backslash)'
+							}
 							onPointerDown={(e) => {
 								e.currentTarget.setPointerCapture(e.pointerId)
 								setPeek(true)
@@ -1891,12 +1941,7 @@ export const EditorRoot: Component = () => {
 							title="Previous variant"
 							aria-label="Previous variant"
 							disabled={!source()}
-							onClick={() =>
-								chooseVariant(
-									(activeIndex() + variants().length - 1) %
-										variants().length
-								)
-							}
+							onClick={() => stepVariant(-1)}
 						>
 							<Icon name="left" />
 						</button>
@@ -1905,11 +1950,7 @@ export const EditorRoot: Component = () => {
 							title="Next variant"
 							aria-label="Next variant"
 							disabled={!source()}
-							onClick={() =>
-								chooseVariant(
-									(activeIndex() + 1) % variants().length
-								)
-							}
+							onClick={() => stepVariant(1)}
 						>
 							<Icon name="right" />
 						</button>
