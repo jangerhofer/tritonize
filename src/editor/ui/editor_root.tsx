@@ -781,10 +781,15 @@ export const EditorRoot: Component = () => {
 		const image = new Image()
 		image.src = url
 		try {
-			const [, sample] = await Promise.all([
+			// Let both decoders finish before disposing a failed import.
+			// Otherwise disposal can overtake the worker's load response.
+			const [loaded, sampled] = await Promise.allSettled([
 				orchestrator.loadAsset(id, blob),
 				image.decode().then(() => sampleImage(image)),
 			])
+			if (loaded.status === 'rejected') throw loaded.reason
+			if (sampled.status === 'rejected') throw sampled.reason
+			const sample = sampled.value
 			if (!playing) {
 				URL.revokeObjectURL(url)
 				return

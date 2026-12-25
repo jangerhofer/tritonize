@@ -223,11 +223,14 @@ export class EditorEngineClient {
 	}
 
 	async loadAsset(assetId: AssetId, blob: Blob): Promise<void> {
-		await this.sendReadyRequest({
-			kind: 'loadAsset',
-			assetId,
-			blob,
-		})
+		// WebKit cannot read page Blobs in a file-origin worker. Keep the
+		// worker decode for hosted images and transfer a bitmap offline.
+		const source =
+			location.protocol === 'file:' ? await createImageBitmap(blob) : blob
+		await this.sendReadyRequest(
+			{ kind: 'loadAsset', assetId, source },
+			source instanceof Blob ? [] : [source]
+		)
 	}
 
 	async buildPreviewPyramid(assetId: AssetId): Promise<void> {
