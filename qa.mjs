@@ -44,8 +44,10 @@ try {
   await p.goto(url)
   await ready()
   await loaded()
+  assert.equal(await p.locator('.filename').textContent(), 'Lenna.png')
+  assert.deepEqual(await p.locator('.art img').evaluate((image) => [image.naturalWidth, image.naturalHeight]), [512, 512])
   assert.equal(await p.locator('.variant').count(), 6)
-  pass('Local standalone opens with 6 sample variants and WebGL worker')
+  pass('Local standalone opens Lenna with 6 sample variants and WebGL worker')
   await button('Next variant').click()
   assert.equal(await current(), 'Variant 2')
   await p.keyboard.press('ArrowRight')
@@ -121,7 +123,7 @@ try {
   await p.waitForFunction(() => !document.querySelector('dialog').open)
   const bytes = fs.readFileSync(await downloads[0].path())
   assert.equal(bytes.readUInt32BE(16), 400)
-  assert.equal(bytes.readUInt32BE(20), 300)
+  assert.equal(bytes.readUInt32BE(20), 400)
   await button('Export').click()
   await p.locator('.export-dialog input[type=checkbox]').check()
   await button('Download variants').click()
@@ -129,7 +131,7 @@ try {
   await p.waitForTimeout(300)
   assert.equal(downloads.length, 3)
   pass(
-    '400×300 PNG export and two batch PNG downloads',
+    '400×400 PNG export and two batch PNG downloads',
     downloads.map((x) => x.suggestedFilename())
   )
   await button('History').click()
@@ -153,25 +155,37 @@ try {
   await p.waitForSelector('[role=alert]')
   await button('Dismiss').click()
   await ready()
-  assert.equal(await p.locator('.filename').textContent(), 'World Cup.jpg')
+  assert.equal(await p.locator('.filename').textContent(), 'Lenna.png')
   assert.equal(await steps.count(), previousCount)
-  await p.locator('input[type=file]').setInputFiles('public/bsampleImage.jpg')
-  await p.waitForFunction(
-    () => document.querySelector('.filename')?.textContent === 'bsampleImage.jpg'
-  )
+  // Keep the large JPEG test independent of the sample shipped with the editor.
+  await p.locator('input[type=file]').evaluate(async (input) => {
+    const canvas = new OffscreenCanvas(4000, 3000)
+    const ctx = canvas.getContext('2d')
+    const gradient = ctx.createLinearGradient(0, 0, 4000, 3000)
+    gradient.addColorStop(0, '#111')
+    gradient.addColorStop(1, '#eee')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 4000, 3000)
+    const blob = await canvas.convertToBlob({type: 'image/jpeg'})
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([blob], 'gradient.jpg', {type: blob.type}))
+    input.files = transfer.files
+    input.dispatchEvent(new Event('change', {bubbles: true}))
+  })
+  await p.waitForFunction(() => document.querySelector('.filename')?.textContent === 'gradient.jpg')
   await ready()
   assert.equal(await steps.count(), 1)
   assert.equal(await button('Undo').isDisabled(), true)
   await button('Close history').click()
-  const sample = [...fs.readFileSync('public/ksampleImage.jpg')]
+  const sample = [...fs.readFileSync('public/sampleImage.png')]
   await p.evaluate((bytes) => {
     const dt = new DataTransfer()
-    dt.items.add(new File([new Uint8Array(bytes)], 'dropped.jpg', { type: 'image/jpeg' }))
+    dt.items.add(new File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' }))
     document
       .querySelector('main')
       .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
   }, sample)
-  await p.waitForFunction(() => document.querySelector('.filename')?.textContent === 'dropped.jpg')
+  await p.waitForFunction(() => document.querySelector('.filename')?.textContent === 'dropped.png')
   await ready()
   assert.equal(await p.locator('[role=alert]').count(), 0)
   pass(
@@ -183,6 +197,7 @@ try {
   assert.equal(await p.locator('.filename').textContent(), '')
   await button('Try a sample').click()
   await ready()
+  assert.equal(await p.locator('.filename').textContent(), 'Lenna.png')
   assert.equal(await p.locator('.variant').count(), 2)
   await button('Reset adjustments').click()
   await p.waitForFunction(() => document.querySelectorAll('.variant').length === 6)

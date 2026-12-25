@@ -1,6 +1,6 @@
 # Tritonize desktop and mobile prototype
 
-Open the bundled `index.html` in a browser. Chrome on macOS was used for the interaction checks. The sample is `public/ksampleImage.jpg` from the project. Files stay on the device. Append `?empty` to the URL to start with an empty workspace.
+Open the bundled `index.html` in a browser. Chrome on macOS was used for the interaction checks. The single sample is the original 512 × 512 Lenna portrait in `public/sampleImage.png`, a nod to the inspiration for Tritonize. Files stay on the device. Append `?empty` to the URL to start with an empty workspace.
 
 The desktop keeps the image, tone controls, palette and six default orderings visible at once. On phones, switch between Palette, Tone and Variants under the image. The histogram uses sampled luminance from the open photo. The default Signal preset puts deep navy in the shadows, warm red in the midtones and cream in the highlights. These prototype defaults use midpoint 0.46 and strength 1.15. The settings have a separate browser storage key.
 

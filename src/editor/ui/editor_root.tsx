@@ -827,10 +827,10 @@ export const EditorRoot: Component = () => {
 
 	async function openSample() {
 		try {
-			const response = await fetch('/ksampleImage.jpg')
+			const response = await fetch('/sampleImage.png')
 			if (!response.ok) throw new Error('Sample unavailable')
 			const blob = await response.blob()
-			if (!source()) await load(blob, 'World Cup.jpg')
+			if (!source()) await load(blob, 'Lenna.png')
 		} catch {
 			setError('Could not open the sample. Drop a photo to start.')
 		}
