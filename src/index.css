@@ -1,20 +1,99 @@
 :root {
-  font-family: 'Space Grotesk', 'Manrope', 'Avenir Next', sans-serif;
-  color: #d9e3f2;
-  background: #090b14;
+	font-family:
+		-apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue',
+		'Segoe UI', sans-serif;
+	color-scheme: dark;
+	color: #f0f0f1;
+	background: #171719;
+	font-size: 14px;
+	font-synthesis: none;
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	--surface: #202023;
+	--surface-2: #2a2a2e;
+	--line: #353538;
+	--muted: #a9a9b0;
+	--subtle: #8a8a93;
+	--accent: #ff7457;
+	--mono: 'SF Mono', ui-monospace, 'Menlo', monospace;
 }
-
 * {
-  box-sizing: border-box;
+	box-sizing: border-box;
 }
-
+html,
+body,
+#root {
+	margin: 0;
+	height: 100%;
+	overscroll-behavior: none;
+}
 body {
-  margin: 0;
-  min-height: 100vh;
+	overflow: hidden;
 }
-
 button,
 input,
 select {
-  font: inherit;
+	font: inherit;
+	color: inherit;
+}
+button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	margin: 0;
+	padding: 0;
+	border: none;
+	background: none;
+	border-radius: 7px;
+	font-weight: 500;
+	line-height: 1.1;
+	cursor: pointer;
+	white-space: nowrap;
+	-webkit-tap-highlight-color: transparent;
+	touch-action: manipulation;
+}
+button:disabled {
+	cursor: default;
+	opacity: 0.35;
+}
+button:not(:disabled):hover {
+	background-color: #ffffff0d;
+	color: white;
+}
+button:not(:disabled):active {
+	background-color: #ffffff19;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+	outline: 2px solid #ff927d;
+	outline-offset: 2px;
+}
+svg {
+	flex-shrink: 0;
+	display: block;
+}
+p,
+h1,
+h2,
+h3 {
+	margin: 0;
+}
+input,
+select {
+	min-width: 0;
+	border: none;
+	background: none;
+}
+input[type='range'] {
+	cursor: pointer;
+	accent-color: var(--accent);
+}
+a {
+	color: inherit;
+}
+::selection {
+	color: #fff;
+	background: #d05034;
 }

@@ -1,0 +1,43 @@
+# Tritonize desktop and mobile prototype
+
+Open the bundled `index.html` in a browser. Chrome on macOS was used for the interaction checks. The sample is `public/ksampleImage.jpg` from the project. Files stay on the device. Append `?empty` to the URL to start with an empty workspace.
+
+The desktop keeps the image, tone controls, palette and six default orderings visible at once. On phones, switch between Palette, Tone and Variants under the image. The histogram uses sampled luminance from the open photo. The default Signal preset puts deep navy in the shadows, warm red in the midtones and cream in the highlights. These prototype defaults use midpoint 0.46 and strength 1.15. The settings have a separate browser storage key.
+
+## Controls
+
+- Drop a photo, use Open, or use Command/Ctrl + O.
+- Select a swatch to change the color. Edit hex values directly, drag the grips to reorder colors, or focus a grip and press Up or Down.
+- Press Left or Right to move between variants. Variant settings control how many to show and which colors change places.
+- Hold the eye button or backslash to compare with the original. The Original and Filtered buttons change the persistent view.
+- Use + and − to zoom, 0 to fit, and F to hide the tools. Drag a zoomed image to pan.
+- Command/Ctrl + Z undoes a palette or tone change. Add Shift to redo.
+- Export downloads the filtered image. The batch option downloads each displayed variant separately. The browser may ask to allow multiple downloads.
+
+## Rendering
+
+The preview uses the existing WebGL2 worker with a Canvas 2D fallback. The editor publishes an image only after loading succeeds, releases the previous image, and keeps at most one main request in flight. A new input replaces the pending request. A fixed workspace avoids resizing the canvas on every frame as controls appear.
+
+For the filmstrip, a single sampled luminance map, up to 288 px on its long edge, drives lightweight preview canvases. The filmstrip crops to its frames. Fine edges can differ from the main image because the thumbnails downsample before classifying tone levels. The main image and final exports retain the worker's original filter. The export settings and supported formats depend on the browser. The standalone HTML embeds the bundle, worker, stylesheet and sample photo, and requires no server.
+
+## Source
+
+The patch is based on `webgl2` at `c564a8d06fdacbe836ddf80597a289ad1083376a`. The source archive already includes the changes. The prototype uses the existing SolidJS and TypeScript dependencies.
+
+Run the following in the source directory for development and validation.
+
+```sh
+bun install --frozen-lockfile
+bun run typecheck
+bun run test
+bun run build
+bun run dev
+```
+
+To reproduce the standalone HTML and run the desktop Chrome checks with Playwright, use the following commands. The UI checks require Google Chrome and Node.js.
+
+```sh
+bunx --bun vite build --config vite.prototype.ts
+node standalone.mjs
+node qa.mjs standalone
+```

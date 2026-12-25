@@ -1,31 +1,42 @@
 import {
-  For,
-  Show,
-  createEffect,
-  createSignal,
-  onCleanup,
-  onMount,
-  type Component,
+	For,
+	Index,
+	batch,
+	createMemo,
+	Show,
+	createEffect,
+	createSignal,
+	onCleanup,
+	onMount,
+	type Component,
 } from 'solid-js'
 import { createEditorGraphState, type EditorGraphState } from '@/editor/domain'
 import { createAssetId, createNodeId } from '@/editor/domain/ids'
 import { EditorRenderOrchestrator } from '@/editor/engine'
 import {
-  capabilityForFormat,
-  detectExportCapabilities,
-  type ExportCapabilities,
+	capabilityForFormat,
+	detectExportCapabilities,
+	type ExportCapabilities,
 } from '@/editor/export'
 import { decodeUnknownSync } from '@/editor/types/schema_tools'
 import { ExportOptionsSchema } from '@/editor/types/schemas'
 import type { PipelineNode, RGB } from '@/editor/types/domain'
+import { Logo, Icon } from './design_icons'
+import {
+	drawVariant,
+	mapTones,
+	sampleImage,
+	toneIndex,
+	type ToneSample,
+} from './tone_preview'
 import './editor_root.css'
 
 const DEFAULT_EXPORT_CAPABILITIES: ExportCapabilities = {
-  jpeg: false,
-  png: true,
-  webp: false,
-  avif: false,
-  tiff: false,
+	jpeg: false,
+	png: true,
+	webp: false,
+	avif: false,
+	tiff: false,
 }
 
 const MAX_COLORS = 8
@@ -33,1670 +44,1888 @@ const MAX_PERMUTATION_INPUT = 6
 const PERMUTATION_CARD_LIMIT = 9
 const MIN_PREVIEW_LIMIT = 2
 const MAX_PREVIEW_LIMIT = 24
-const PERMUTATION_VIEWPORT = 200
-const PREVIEW_DEBOUNCE_MS = 12
-const PERMUTATION_DEBOUNCE_MS = 95
-const SETTINGS_STORAGE_KEY = 'tritonize.settings.v1'
-const DEFAULT_SIGMOID_MIDPOINT = 0.5
-const DEFAULT_SIGMOID_STRENGTH = 1
+const SETTINGS_STORAGE_KEY = 'tritonize.design.settings.v1'
+const DEFAULT_SIGMOID_MIDPOINT = 0.46
+const DEFAULT_SIGMOID_STRENGTH = 1.15
 const DEFAULT_EXPORT_QUALITY = 0.92
 const FILE_INPUT_ACCEPT =
-  'image/png,image/jpeg,image/webp,image/avif,image/tiff,image/x-tiff'
+	'image/png,image/jpeg,image/webp,image/avif,image/tiff,image/x-tiff'
 const IMAGE_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/avif',
-  'image/tiff',
-  'image/x-tiff',
+	'image/png',
+	'image/jpeg',
+	'image/webp',
+	'image/avif',
+	'image/tiff',
+	'image/x-tiff',
 ])
-const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.avif', '.tif', '.tiff'] as const
+const IMAGE_EXTENSIONS = [
+	'.png',
+	'.jpg',
+	'.jpeg',
+	'.webp',
+	'.avif',
+	'.tif',
+	'.tiff',
+] as const
 
 function isSupportedImageFile(file: File): boolean {
-  if (IMAGE_TYPES.has(file.type.toLowerCase())) {
-    return true
-  }
+	if (IMAGE_TYPES.has(file.type.toLowerCase())) {
+		return true
+	}
 
-  const filename = file.name.toLowerCase()
-  return IMAGE_EXTENSIONS.some((extension) => filename.endsWith(extension))
+	const filename = file.name.toLowerCase()
+	return IMAGE_EXTENSIONS.some((extension) => filename.endsWith(extension))
 }
 
 const devicePixelRatio = (): number => {
-  if (typeof window === 'undefined') {
-    return 1
-  }
+	if (typeof window === 'undefined') {
+		return 1
+	}
 
-  return Number.isFinite(window.devicePixelRatio) ? Math.max(1, window.devicePixelRatio) : 1
-}
-
-interface Permutation {
-  readonly id: string
-  readonly colors: readonly RGB[]
-  readonly label: string
-  readonly url: string | null
-  readonly loading: boolean
-  readonly selected: boolean
-}
-
-interface SourceDimensions {
-  readonly width: number
-  readonly height: number
+	return Number.isFinite(window.devicePixelRatio)
+		? Math.max(1, window.devicePixelRatio)
+		: 1
 }
 
 interface TritonizerParams {
-  readonly sigmoidMidpoint: number
-  readonly sigmoidStrength: number
+	readonly sigmoidMidpoint: number
+	readonly sigmoidStrength: number
 }
 
 type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif' | 'tiff'
 type PreviewMode = 'filtered' | 'original'
 
 interface PersistedSettings {
-  readonly palette: readonly RGB[]
-  readonly sigmoidMidpoint: number
-  readonly sigmoidStrength: number
-  readonly previewLimit: number
-  readonly previewPermutationDepth: number
-  readonly exportFormat: ExportFormat
-  readonly exportQuality: number
-  readonly exportLongEdge: number | null
-  readonly exportAllPermutations: boolean
-  readonly previewMode: PreviewMode
+	readonly palette: readonly RGB[]
+	readonly sigmoidMidpoint: number
+	readonly sigmoidStrength: number
+	readonly previewLimit: number
+	readonly previewPermutationDepth: number
+	readonly exportFormat: ExportFormat
+	readonly exportQuality: number
+	readonly exportLongEdge: number | null
+	readonly exportAllPermutations: boolean
+	readonly previewMode: PreviewMode
 }
 
 const initialPalette: readonly RGB[] = [
-  [205, 34, 45],
-  [10, 12, 16],
-  [255, 255, 255],
+	[18, 25, 40],
+	[255, 102, 71],
+	[248, 235, 209],
 ]
 
-const exportFormats: readonly ExportFormat[] = ['jpeg', 'png', 'webp', 'avif', 'tiff']
+const exportFormats: readonly ExportFormat[] = [
+	'jpeg',
+	'png',
+	'webp',
+	'avif',
+	'tiff',
+]
 
 function clampNumber(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
+	return Math.min(max, Math.max(min, value))
 }
 
 function isPreviewMode(value: unknown): value is PreviewMode {
-  return value === 'filtered' || value === 'original'
+	return value === 'filtered' || value === 'original'
 }
 
 function parseRgbTuple(value: unknown): RGB | null {
-  if (!Array.isArray(value) || value.length !== 3) {
-    return null
-  }
+	if (!Array.isArray(value) || value.length !== 3) {
+		return null
+	}
 
-  const red = value[0]
-  const green = value[1]
-  const blue = value[2]
-  if (
-    typeof red !== 'number' ||
-    typeof green !== 'number' ||
-    typeof blue !== 'number'
-  ) {
-    return null
-  }
+	const red = value[0]
+	const green = value[1]
+	const blue = value[2]
+	if (
+		typeof red !== 'number' ||
+		typeof green !== 'number' ||
+		typeof blue !== 'number'
+	) {
+		return null
+	}
 
-  return [
-    clampNumber(Math.round(red), 0, 255),
-    clampNumber(Math.round(green), 0, 255),
-    clampNumber(Math.round(blue), 0, 255),
-  ]
+	return [
+		clampNumber(Math.round(red), 0, 255),
+		clampNumber(Math.round(green), 0, 255),
+		clampNumber(Math.round(blue), 0, 255),
+	]
 }
 
 function normalizePalette(value: unknown): readonly RGB[] | null {
-  if (!Array.isArray(value)) {
-    return null
-  }
+	if (!Array.isArray(value)) {
+		return null
+	}
 
-  const next: RGB[] = []
-  for (const entry of value) {
-    const color = parseRgbTuple(entry)
-    if (!color) {
-      return null
-    }
-    next.push(color)
-  }
+	const next: RGB[] = []
+	for (const entry of value) {
+		const color = parseRgbTuple(entry)
+		if (!color) {
+			return null
+		}
+		next.push(color)
+	}
 
-  if (next.length < 2) {
-    return null
-  }
+	if (next.length < 2) {
+		return null
+	}
 
-  return next.slice(0, MAX_COLORS)
+	return next.slice(0, MAX_COLORS)
 }
 
 function isExportFormat(value: unknown): value is ExportFormat {
-  return typeof value === 'string' && exportFormats.includes(value as ExportFormat)
+	return (
+		typeof value === 'string' &&
+		exportFormats.includes(value as ExportFormat)
+	)
 }
 
 function loadPersistedSettings(): PersistedSettings | null {
-  if (typeof window === 'undefined') {
-    return null
-  }
+	if (typeof window === 'undefined') {
+		return null
+	}
 
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY)
-    if (!raw) {
-      return null
-    }
+	try {
+		const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY)
+		if (!raw) {
+			return null
+		}
 
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    const palette = normalizePalette(parsed['palette'])
-    if (!palette) {
-      return null
-    }
+		const parsed = JSON.parse(raw) as Record<string, unknown>
+		const palette = normalizePalette(parsed['palette'])
+		if (!palette) {
+			return null
+		}
 
-    const midpoint =
-      typeof parsed['sigmoidMidpoint'] === 'number'
-        ? clampNumber(parsed['sigmoidMidpoint'], 0, 1)
-        : DEFAULT_SIGMOID_MIDPOINT
-    const strength =
-      typeof parsed['sigmoidStrength'] === 'number'
-        ? clampNumber(parsed['sigmoidStrength'], 0.05, 4)
-        : DEFAULT_SIGMOID_STRENGTH
-    const previewLimit =
-      typeof parsed['previewLimit'] === 'number'
-        ? clampNumber(
-          Math.round(parsed['previewLimit']),
-          MIN_PREVIEW_LIMIT,
-          MAX_PREVIEW_LIMIT
-        )
-        : PERMUTATION_CARD_LIMIT
-    const previewPermutationDepth =
-      typeof parsed['previewPermutationDepth'] === 'number'
-        ? clampNumber(Math.round(parsed['previewPermutationDepth']), 2, MAX_PERMUTATION_INPUT)
-        : MAX_PERMUTATION_INPUT
-    const format = isExportFormat(parsed['exportFormat']) ? parsed['exportFormat'] : 'png'
-    const quality =
-      typeof parsed['exportQuality'] === 'number'
-        ? clampNumber(parsed['exportQuality'], 0.1, 1)
-        : DEFAULT_EXPORT_QUALITY
-    const exportLongEdge =
-      typeof parsed['exportLongEdge'] === 'number' && parsed['exportLongEdge'] >= 1
-        ? Math.round(parsed['exportLongEdge'])
-        : null
-    const exportAllPermutations = parsed['exportAllPermutations'] === true
-    const previewMode = isPreviewMode(parsed['previewMode'])
-      ? parsed['previewMode']
-      : 'filtered'
+		const midpoint =
+			typeof parsed['sigmoidMidpoint'] === 'number'
+				? clampNumber(parsed['sigmoidMidpoint'], 0, 1)
+				: DEFAULT_SIGMOID_MIDPOINT
+		const strength =
+			typeof parsed['sigmoidStrength'] === 'number'
+				? clampNumber(parsed['sigmoidStrength'], 0.05, 4)
+				: DEFAULT_SIGMOID_STRENGTH
+		const previewLimit =
+			typeof parsed['previewLimit'] === 'number'
+				? clampNumber(
+						Math.round(parsed['previewLimit']),
+						MIN_PREVIEW_LIMIT,
+						MAX_PREVIEW_LIMIT
+					)
+				: PERMUTATION_CARD_LIMIT
+		const previewPermutationDepth =
+			typeof parsed['previewPermutationDepth'] === 'number'
+				? clampNumber(
+						Math.round(parsed['previewPermutationDepth']),
+						2,
+						MAX_PERMUTATION_INPUT
+					)
+				: MAX_PERMUTATION_INPUT
+		const format = isExportFormat(parsed['exportFormat'])
+			? parsed['exportFormat']
+			: 'png'
+		const quality =
+			typeof parsed['exportQuality'] === 'number'
+				? clampNumber(parsed['exportQuality'], 0.1, 1)
+				: DEFAULT_EXPORT_QUALITY
+		const exportLongEdge =
+			typeof parsed['exportLongEdge'] === 'number' &&
+			parsed['exportLongEdge'] >= 1
+				? Math.round(parsed['exportLongEdge'])
+				: null
+		const exportAllPermutations = parsed['exportAllPermutations'] === true
+		const previewMode = isPreviewMode(parsed['previewMode'])
+			? parsed['previewMode']
+			: 'filtered'
 
-    return {
-      palette,
-      sigmoidMidpoint: midpoint,
-      sigmoidStrength: strength,
-      previewLimit,
-      previewPermutationDepth,
-      exportFormat: format,
-      exportQuality: quality,
-      exportLongEdge,
-      exportAllPermutations,
-      previewMode,
-    }
-  } catch {
-    return null
-  }
+		return {
+			palette,
+			sigmoidMidpoint: midpoint,
+			sigmoidStrength: strength,
+			previewLimit,
+			previewPermutationDepth,
+			exportFormat: format,
+			exportQuality: quality,
+			exportLongEdge,
+			exportAllPermutations,
+			previewMode,
+		}
+	} catch {
+		return null
+	}
 }
 
 function persistSettings(settings: PersistedSettings): void {
-  if (typeof window === 'undefined') {
-    return
-  }
+	if (typeof window === 'undefined') {
+		return
+	}
 
-  try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
-  } catch {
-    // Ignore storage failures (private mode, quota, or blocked storage).
-  }
-}
-
-function clearPersistedSettings(): void {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  try {
-    window.localStorage.removeItem(SETTINGS_STORAGE_KEY)
-  } catch {
-    // Ignore storage failures.
-  }
+	try {
+		window.localStorage.setItem(
+			SETTINGS_STORAGE_KEY,
+			JSON.stringify(settings)
+		)
+	} catch {
+		// Ignore storage failures (private mode, quota, or blocked storage).
+	}
 }
 
 function palettesMatch(left: readonly RGB[], right: readonly RGB[]): boolean {
-  if (left.length !== right.length) {
-    return false
-  }
+	if (left.length !== right.length) {
+		return false
+	}
 
-  return left.every((color, index) => {
-    const other = right[index]
-    if (!other) {
-      return false
-    }
+	return left.every((color, index) => {
+		const other = right[index]
+		if (!other) {
+			return false
+		}
 
-    return (
-      other[0] === color[0] &&
-      other[1] === color[1] &&
-      other[2] === color[2]
-    )
-  })
+		return (
+			other[0] === color[0] &&
+			other[1] === color[1] &&
+			other[2] === color[2]
+		)
+	})
 }
 
 function hexToRgb(hexColor: string): RGB {
-  const normalized = hexColor.replace('#', '')
-  if (normalized.length !== 6) {
-    return [255, 255, 255]
-  }
+	const normalized = hexColor.replace('#', '')
+	if (normalized.length !== 6) {
+		return [255, 255, 255]
+	}
 
-  const r = Number.parseInt(normalized.slice(0, 2), 16)
-  const g = Number.parseInt(normalized.slice(2, 4), 16)
-  const b = Number.parseInt(normalized.slice(4, 6), 16)
+	const r = Number.parseInt(normalized.slice(0, 2), 16)
+	const g = Number.parseInt(normalized.slice(2, 4), 16)
+	const b = Number.parseInt(normalized.slice(4, 6), 16)
 
-  return [r, g, b]
+	return [r, g, b]
 }
 
 function rgbToHex(color: RGB): string {
-  return `#${color
-    .map((channel) => channel.toString(16).padStart(2, '0'))
-    .join('')}`
+	return `#${color.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
 }
-
-function makePermutationLabel(colors: readonly RGB[]): string {
-  return colors.map(rgbToHex).join(' | ')
-}
-
-function readImageDimensions(blob: Blob): Promise<SourceDimensions> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob)
-    const image = new Image()
-
-    image.onload = () => {
-      const width = image.naturalWidth
-      const height = image.naturalHeight
-      URL.revokeObjectURL(url)
-      resolve({ width, height })
-    }
-
-    image.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('Unable to read image dimensions'))
-    }
-
-    image.src = url
-  })
-}
-
-const invalidFormatMessage =
-  'Unsupported image format. Use PNG, JPEG, WebP, AVIF, or TIFF.'
 
 function createTritonizerPath(
-  state: EditorGraphState,
-  params: TritonizerParams,
-  colors: readonly RGB[]
+	state: EditorGraphState,
+	params: TritonizerParams,
+	colors: readonly RGB[]
 ): readonly PipelineNode[] {
-  const rootNode = state.nodes.get(state.document.rootNodeId)
-  if (!rootNode) {
-    return []
-  }
+	const rootNode = state.nodes.get(state.document.rootNodeId)
+	if (!rootNode) {
+		return []
+	}
 
-  return [
-    rootNode,
-    {
-      id: createNodeId(),
-      parentId: rootNode.id,
-      op: {
-        type: 'tritonizer',
-        params: {
-          colors,
-          sigmoidMidpoint: params.sigmoidMidpoint,
-          sigmoidStrength: params.sigmoidStrength,
-        },
-      },
-      createdAt: Date.now(),
-    },
-  ]
-}
-
-function createOriginalPath(state: EditorGraphState): readonly PipelineNode[] {
-  const rootNode = state.nodes.get(state.document.rootNodeId)
-  if (!rootNode) {
-    return []
-  }
-
-  return [rootNode]
+	return [
+		rootNode,
+		{
+			id: createNodeId(),
+			parentId: rootNode.id,
+			op: {
+				type: 'tritonizer',
+				params: {
+					colors,
+					sigmoidMidpoint: params.sigmoidMidpoint,
+					sigmoidStrength: params.sigmoidStrength,
+				},
+			},
+			createdAt: Date.now(),
+		},
+	]
 }
 
 function generatePermutations(
-  values: readonly RGB[],
-  limit: number
+	values: readonly RGB[],
+	limit: number
 ): readonly RGB[][] {
-  if (values.length <= 1) {
-    return [values.slice()]
-  }
+	if (values.length <= 1) {
+		return [values.slice()]
+	}
 
-  const output: RGB[][] = []
-  const used: boolean[] = new Array(values.length).fill(false)
-  const active: RGB[] = []
+	const output: RGB[][] = []
+	const used: boolean[] = new Array(values.length).fill(false)
+	const active: RGB[] = []
 
-  const backtrack = (): void => {
-    if (output.length >= limit) {
-      return
-    }
+	const backtrack = (): void => {
+		if (output.length >= limit) {
+			return
+		}
 
-    if (active.length === values.length) {
-      output.push([...active])
-      return
-    }
+		if (active.length === values.length) {
+			output.push([...active])
+			return
+		}
 
-    for (let index = 0; index < values.length; index += 1) {
-      if (output.length >= limit) {
-        return
-      }
+		for (let index = 0; index < values.length; index += 1) {
+			if (output.length >= limit) {
+				return
+			}
 
-      if (used[index]) {
-        continue
-      }
+			if (used[index]) {
+				continue
+			}
 
-      const color = values[index]
-      if (!color) {
-        continue
-      }
+			const color = values[index]
+			if (!color) {
+				continue
+			}
 
-      used[index] = true
-      active.push(color)
-      backtrack()
-      active.pop()
-      used[index] = false
-    }
-  }
+			used[index] = true
+			active.push(color)
+			backtrack()
+			active.pop()
+			used[index] = false
+		}
+	}
 
-  backtrack()
-  return output
+	backtrack()
+	return output
 }
 
-function buildPermutationCards(
-  colors: readonly RGB[],
-  selectedColors: readonly RGB[],
-  limit: number,
-  permutationDepth: number
-): readonly Permutation[] {
-  if (colors.length < 2) {
-    return []
-  }
-
-  const variableCount = Math.max(
-    2,
-    Math.min(colors.length, MAX_PERMUTATION_INPUT, permutationDepth)
-  )
-  const head = colors.slice(0, variableCount)
-  const fixedTail = colors.slice(variableCount)
-  const permutations = generatePermutations(head, limit)
-
-  return permutations.map((entry, index) => {
-    const fullPalette = [...entry, ...fixedTail]
-    const selected = fullPalette.length === selectedColors.length &&
-      fullPalette.every((color, position) => {
-        const selectedColor = selectedColors[position]
-        if (!selectedColor) {
-          return false
-        }
-
-        return (
-          selectedColor[0] === color[0] &&
-          selectedColor[1] === color[1] &&
-          selectedColor[2] === color[2]
-        )
-      })
-
-    return {
-      id: `perm-${index}`,
-      colors: fullPalette,
-      label: makePermutationLabel(fullPalette),
-      loading: true,
-      url: null,
-      selected,
-    }
-  })
+interface Source {
+	id: ReturnType<typeof createAssetId>
+	graph: EditorGraphState
+	url: string
+	name: string
+	width: number
+	height: number
+	sample: ToneSample
 }
 
-function normalizePaletteForRender(colors: readonly RGB[]): readonly RGB[] {
-  const normalized = [...colors]
-  return normalized.slice(0, MAX_COLORS)
+interface Edit extends TritonizerParams {
+	colors: readonly RGB[]
+	basis: readonly RGB[]
 }
+
+const defaultEdit: Edit = {
+	colors: initialPalette,
+	basis: initialPalette,
+	sigmoidMidpoint: DEFAULT_SIGMOID_MIDPOINT,
+	sigmoidStrength: DEFAULT_SIGMOID_STRENGTH,
+}
+
+const presets = [
+	{ name: 'Signal', colors: initialPalette },
+	{ name: 'Lagoon', colors: ['#0b2939', '#40c4b3', '#f3eccc'].map(hexToRgb) },
+	{ name: 'Iris', colors: ['#251746', '#997af4', '#fae4da'].map(hexToRgb) },
+	{
+		name: 'Marigold',
+		colors: ['#261a28', '#ffb329', '#fff5d3'].map(hexToRgb),
+	},
+	{
+		name: 'Blueprint',
+		colors: ['#142555', '#4380ff', '#f7f6e8'].map(hexToRgb),
+	},
+	{
+		name: 'Graphite',
+		colors: ['#111115', '#878891', '#f3f3f4'].map(hexToRgb),
+	},
+]
+
+const toneLabel = (i: number, count: number) =>
+	i === 0
+		? 'Shadows'
+		: i === count - 1
+			? 'Highlights'
+			: count === 3
+				? 'Midtones'
+				: 'Tone ' + (i + 1)
+
+const Slider: Component<{
+	label: string
+	min: number
+	max: number
+	step: number
+	value: number
+	format?: (v: number) => string
+	onInput: (value: number) => void
+}> = (props) => (
+	<label class="slider">
+		<span>
+			{props.label}
+			<output>
+				{props.format ? props.format(props.value) : props.value}
+			</output>
+		</span>
+		<input
+			type="range"
+			aria-label={props.label}
+			min={props.min}
+			max={props.max}
+			step={props.step}
+			value={props.value}
+			disabled={props.min === props.max}
+			style={{
+				'--progress':
+					(props.max === props.min
+						? 100
+						: (100 * (props.value - props.min)) /
+							(props.max - props.min)) + '%',
+			}}
+			onInput={(e) => props.onInput(e.currentTarget.valueAsNumber)}
+		/>
+	</label>
+)
+
+const Mosaic: Component<{ colors: readonly RGB[] }> = (props) => (
+	<div class="mosaic" aria-hidden="true">
+		<Index each={props.colors}>
+			{(color) => <span style={{ background: rgbToHex(color()) }} />}
+		</Index>
+	</div>
+)
+
+const keepTwo = (value: number) => value.toFixed(2)
+const percentage = (value: number) => Math.round(value * 100) + '%'
 
 export const EditorRoot: Component = () => {
-  const orchestrator = new EditorRenderOrchestrator()
-  const persistedSettings = loadPersistedSettings()
-
-  const [graphState, setGraphState] = createSignal<EditorGraphState | null>(null)
-  const [assetId, setAssetId] = createSignal<ReturnType<typeof createAssetId> | null>(
-    null
-  )
-  const [error, setError] = createSignal<string | null>(null)
-  const [isExporting, setIsExporting] = createSignal(false)
-  const [palette, setPalette] = createSignal<readonly RGB[]>(
-    persistedSettings?.palette ?? initialPalette
-  )
-  const [sigmoidMidpoint, setSigmoidMidpoint] = createSignal(
-    persistedSettings?.sigmoidMidpoint ?? DEFAULT_SIGMOID_MIDPOINT
-  )
-  const [sigmoidStrength, setSigmoidStrength] = createSignal(
-    persistedSettings?.sigmoidStrength ?? DEFAULT_SIGMOID_STRENGTH
-  )
-  const [permutationCards, setPermutationCards] =
-    createSignal<readonly Permutation[]>([])
-  const [capabilities, setCapabilities] =
-    createSignal<ExportCapabilities>(DEFAULT_EXPORT_CAPABILITIES)
-  const [exportFormat, setExportFormat] =
-    createSignal<ExportFormat>(persistedSettings?.exportFormat ?? 'png')
-  const [exportQuality, setExportQuality] = createSignal(
-    persistedSettings?.exportQuality ?? DEFAULT_EXPORT_QUALITY
-  )
-  const [exportLongEdge, setExportLongEdge] = createSignal<number | null>(
-    persistedSettings?.exportLongEdge ?? null
-  )
-  const [exportAllPermutations, setExportAllPermutations] =
-    createSignal(persistedSettings?.exportAllPermutations ?? false)
-  const [previewMode, setPreviewMode] = createSignal<PreviewMode>(
-    persistedSettings?.previewMode ?? 'filtered'
-  )
-  const [previewLimit, setPreviewLimit] = createSignal(
-    persistedSettings?.previewLimit ?? PERMUTATION_CARD_LIMIT
-  )
-  const [previewPermutationDepth, setPreviewPermutationDepth] =
-    createSignal(persistedSettings?.previewPermutationDepth ?? MAX_PERMUTATION_INPUT)
-  const [viewportSize, setViewportSize] = createSignal({ width: 960, height: 640 })
-  const [isPermutationDrawerOpen, setIsPermutationDrawerOpen] = createSignal(false)
-  const [isDragActive, setIsDragActive] = createSignal(false)
-  const [isExportMenuOpen, setIsExportMenuOpen] = createSignal(false)
-  const [isAdvancedMenuOpen, setIsAdvancedMenuOpen] = createSignal(false)
-
-  let viewportRef: HTMLDivElement | undefined
-  let canvasRef: HTMLCanvasElement | undefined
-  let fileInputRef: HTMLInputElement | undefined
-  let exportMenuRef: HTMLDivElement | undefined
-  let exportButtonRef: HTMLButtonElement | undefined
-  let advancedMenuRef: HTMLDivElement | undefined
-  let advancedButtonRef: HTMLButtonElement | undefined
-  let previewDebounceTimer: number | undefined
-  let permutationDebounceTimer: number | undefined
-  let latestPreviewRequest = 0
-  let latestPermutationRequest = 0
-
-  const params = (): TritonizerParams => ({
-    sigmoidMidpoint: sigmoidMidpoint(),
-    sigmoidStrength: sigmoidStrength(),
-  })
-
-  const releasePermutationUrls = (nextCards: readonly Permutation[]): void => {
-    for (const card of permutationCards()) {
-      const nextCard = nextCards.find((entry) => entry.id === card.id)
-      if (!nextCard && card.url) {
-        URL.revokeObjectURL(card.url)
-      }
-    }
-  }
-
-  const setPermutationCardsWithCleanup = (
-    nextCards: readonly Permutation[]
-  ): void => {
-    releasePermutationUrls(nextCards)
-    setPermutationCards(nextCards)
-  }
-
-  const refreshPermutationSelection = (nextColors: readonly RGB[]): void => {
-    const selectedColors = normalizePaletteForRender(nextColors)
-    setPermutationCards((previous) =>
-      previous.map((card) => ({
-        ...card,
-        selected: palettesMatch(card.colors, selectedColors),
-      }))
-    )
-  }
-
-  const drawPreviewBitmap = (
-    bitmap: ImageBitmap,
-    cssWidth: number,
-    cssHeight: number
-  ): void => {
-    if (!canvasRef) {
-      bitmap.close()
-      return
-    }
-
-    const safeCssWidth = Math.max(1, Math.floor(cssWidth))
-    const safeCssHeight = Math.max(1, Math.floor(cssHeight))
-
-    canvasRef.width = bitmap.width
-    canvasRef.height = bitmap.height
-    canvasRef.style.width = `${safeCssWidth}px`
-    canvasRef.style.height = `${safeCssHeight}px`
-
-    const context = canvasRef.getContext('2d')
-    if (!context) {
-      bitmap.close()
-      return
-    }
-
-    context.drawImage(bitmap, 0, 0)
-    bitmap.close()
-  }
-
-  const requestBitmapToDataUrl = async (
-    bitmap: ImageBitmap,
-    width: number,
-    height: number,
-    cssWidth: number,
-    cssHeight: number
-  ): Promise<string> => {
-    const canvas = document.createElement('canvas')
-    const safeCssWidth = Math.max(1, Math.floor(cssWidth))
-    const safeCssHeight = Math.max(1, Math.floor(cssHeight))
-    canvas.width = Math.max(1, Math.floor(width))
-    canvas.height = Math.max(1, Math.floor(height))
-    canvas.style.width = `${safeCssWidth}px`
-    canvas.style.height = `${safeCssHeight}px`
-
-    const context = canvas.getContext('2d')
-    if (!context) {
-      bitmap.close()
-      throw new Error('Unable to draw preview output')
-    }
-
-    context.drawImage(bitmap, 0, 0, width, height)
-    bitmap.close()
-
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((nextBlob) => {
-        if (!nextBlob) {
-          reject(new Error('Unable to encode preview output'))
-          return
-        }
-
-        resolve(nextBlob)
-      }, 'image/png')
-    })
-
-    return URL.createObjectURL(blob)
-  }
-
-  const requestPreview = async (path: readonly PipelineNode[]): Promise<void> => {
-    const currentAssetId = assetId()
-    if (!currentAssetId || path.length === 0) {
-      return
-    }
-
-    const state = graphState()
-    if (!state) {
-      return
-    }
-
-    const { width, height } = viewportSize()
-    if (width <= 0 || height <= 0) {
-      return
-    }
-
-    const requestId = ++latestPreviewRequest
-
-    try {
-      const scale = devicePixelRatio()
-      const cssWidth = width
-      const cssHeight = height
-      const renderWidth = Math.max(1, Math.floor(width * scale))
-      const renderHeight = Math.max(1, Math.floor(height * scale))
-
-      const result = await orchestrator.renderPreview({
-        assetId: currentAssetId,
-        nodePath: path,
-        width: renderWidth,
-        height: renderHeight,
-        zoom: 1,
-        panX: 0,
-        panY: 0,
-      })
-
-      if (requestId !== latestPreviewRequest) {
-        result.bitmap.close()
-        return
-      }
-
-      drawPreviewBitmap(result.bitmap, cssWidth, cssHeight)
-      console.info(
-        `[preview] backend=${result.stats.backend} elapsedMs=${Math.round(result.stats.elapsedMs)} size=${result.stats.width}x${result.stats.height}`
-      )
-    } catch (renderError) {
-      const message =
-        renderError instanceof Error
-          ? renderError.message
-          : 'Preview render failed unexpectedly'
-
-      if (!message.toLowerCase().includes('cancel')) {
-        setError(message)
-      }
-    }
-  }
-
-  const requestPermutationPreviews = async (
-    state: EditorGraphState,
-    params: TritonizerParams,
-    baseColors: readonly RGB[]
-  ): Promise<void> => {
-    const currentAssetId = assetId()
-    if (!currentAssetId) {
-      return
-    }
-
-    if (baseColors.length < 2) {
-      setPermutationCards([])
-      return
-    }
-
-    const cards = permutationCards()
-    if (cards.length === 0) {
-      return
-    }
-
-    const requestId = ++latestPermutationRequest
-    for (let i = 0; i < cards.length; i += 1) {
-      const card = cards[i]
-      if (!card) {
-        continue
-      }
-
-      if (!card.loading || card.url) {
-        continue
-      }
-
-      try {
-        const result = await orchestrator.renderPreview({
-          assetId: currentAssetId,
-          nodePath: createTritonizerPath(state, params, card.colors),
-          width: Math.floor(PERMUTATION_VIEWPORT * devicePixelRatio()),
-          height: Math.floor(PERMUTATION_VIEWPORT * devicePixelRatio()),
-          zoom: 1,
-          panX: 0,
-          panY: 0,
-        })
-
-        if (requestId !== latestPermutationRequest) {
-          result.bitmap.close()
-          return
-        }
-
-        const url = await requestBitmapToDataUrl(
-          result.bitmap,
-          result.bitmap.width,
-          result.bitmap.height,
-          PERMUTATION_VIEWPORT,
-          PERMUTATION_VIEWPORT
-        )
-
-        setPermutationCards((previous) => {
-          const next = [...previous]
-          const existing = next[i]
-          if (!existing) {
-            return previous
-          }
-
-          if (existing.url) {
-            URL.revokeObjectURL(existing.url)
-          }
-
-          next[i] = {
-            ...existing,
-            loading: false,
-            url,
-          }
-          return next
-        })
-      } catch {
-        if (requestId !== latestPermutationRequest) {
-          return
-        }
-
-        setPermutationCards((previous) => {
-          const next = [...previous]
-          const existing = next[i]
-          if (!existing) {
-            return previous
-          }
-
-          next[i] = {
-            ...existing,
-            loading: false,
-          }
-          return next
-        })
-      }
-    }
-  }
-
-  const scheduleLiveRender = (options?: {
-    refreshCards?: boolean
-  }): void => {
-    const refreshCards = options?.refreshCards ?? true
-
-    if (previewDebounceTimer !== undefined) {
-      window.clearTimeout(previewDebounceTimer)
-    }
-    if (permutationDebounceTimer !== undefined) {
-      window.clearTimeout(permutationDebounceTimer)
-    }
-
-    previewDebounceTimer = window.setTimeout(() => {
-      const state = graphState()
-      if (!state) {
-        return
-      }
-
-      const baseParams = params()
-      const basePalette = normalizePaletteForRender(palette())
-      const currentPreviewLimit = Math.max(1, previewLimit())
-      const currentPermutationDepth = Math.max(2, previewPermutationDepth())
-      const previewPath =
-        previewMode() === 'original'
-          ? createOriginalPath(state)
-          : createTritonizerPath(state, baseParams, basePalette)
-      void requestPreview(previewPath)
-      const existingCards = permutationCards()
-      const shouldBuildCards =
-        refreshCards ||
-        (existingCards.length === 0 && basePalette.length >= 2)
-      if (shouldBuildCards) {
-        const cards = buildPermutationCards(
-          basePalette,
-          basePalette,
-          currentPreviewLimit,
-          currentPermutationDepth
-        )
-        setPermutationCardsWithCleanup(cards)
-      } else {
-        refreshPermutationSelection(basePalette)
-      }
-
-      permutationDebounceTimer = window.setTimeout(() => {
-        void requestPermutationPreviews(
-          state,
-          baseParams,
-          basePalette
-        )
-      }, PERMUTATION_DEBOUNCE_MS)
-    }, PREVIEW_DEBOUNCE_MS)
-  }
-
-  const applyPalette = (colors: readonly RGB[]): void => {
-    setPalette([...colors])
-    scheduleLiveRender({ refreshCards: false })
-  }
-
-  const handleColorChange = (index: number, event: Event): void => {
-    const next = [...palette()]
-    const nextColor = hexToRgb((event.currentTarget as HTMLInputElement).value)
-    next[index] = nextColor
-    setPalette(next)
-    scheduleLiveRender()
-  }
-
-  const shiftColor = (from: number, to: number): void => {
-    const next = [...palette()]
-    if (to < 0 || to >= next.length || from < 0 || from >= next.length) {
-      return
-    }
-
-    const value = next[from]
-    if (!value) {
-      return
-    }
-
-    const destination = next[to]
-    if (!destination) {
-      return
-    }
-
-    next[from] = destination
-    next[to] = value
-    setPalette(next)
-    scheduleLiveRender()
-  }
-
-  const addColor = (): void => {
-    if (palette().length >= MAX_COLORS) {
-      return
-    }
-
-    const next = [...palette()]
-    next.push([0, 0, 0])
-    setPalette(next)
-    scheduleLiveRender()
-  }
-
-  const removeColor = (index: number): void => {
-    if (palette().length <= 2) {
-      return
-    }
-
-    const next = [...palette()]
-    next.splice(index, 1)
-    setPalette(next)
-    scheduleLiveRender()
-  }
-
-  const buildExportOptions = () => {
-    const format = exportFormat()
-    const maybeQuality =
-      format === 'png' || format === 'tiff' ? undefined : exportQuality()
-    const maybeTargetLongEdge = exportLongEdge() ?? undefined
-
-    return decodeUnknownSync(ExportOptionsSchema, {
-      format,
-      colorProfile: 'srgb',
-      metadataPolicy: 'preserve-when-possible',
-      ...(maybeQuality === undefined ? {} : { quality: maybeQuality }),
-      ...(maybeTargetLongEdge === undefined ? {} : { targetLongEdge: maybeTargetLongEdge }),
-    })
-  }
-
-  const buildExportTargets = (): readonly (readonly RGB[])[] => {
-    const basePalette = normalizePaletteForRender(palette())
-    if (exportAllPermutations() && basePalette.length >= 2) {
-      return buildPermutationCards(
-        basePalette,
-        basePalette,
-        Math.max(1, previewLimit()),
-        Math.max(2, previewPermutationDepth())
-      ).map((card) => card.colors)
-    }
-
-    return [basePalette]
-  }
-
-  const requestExport = async (): Promise<void> => {
-    const state = graphState()
-    const currentAssetId = assetId()
-    if (!state || !currentAssetId) {
-      return
-    }
-
-    const format = exportFormat()
-    const caps = capabilities()
-    if (!capabilityForFormat(caps, format)) {
-      setError(`Format ${format.toUpperCase()} is not available in this browser`)
-      return
-    }
-
-    setIsExporting(true)
-    setError(null)
-
-    const normalizedTargets = buildExportTargets()
-    const options = buildExportOptions()
-    let exportMs = 0
-    let exportBytes = 0
-
-    try {
-      for (let i = 0; i < normalizedTargets.length; i += 1) {
-        const targetPalette = normalizedTargets[i]
-        if (!targetPalette) {
-          continue
-        }
-
-        const result = await orchestrator.queueExport({
-          assetId: currentAssetId,
-          nodePath: createTritonizerPath(state, params(), targetPalette),
-          exportOptions: options,
-        })
-
-        exportMs = Math.round(result.stats.elapsedMs)
-        exportBytes += result.blob.size
-
-        const fileSuffix =
-          normalizedTargets.length > 1
-            ? `-${i + 1}-of-${normalizedTargets.length}`
-            : ''
-        const url = URL.createObjectURL(result.blob)
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = `tritonizer${fileSuffix}.${format === 'jpeg' ? 'jpg' : format}`
-        anchor.click()
-        URL.revokeObjectURL(url)
-      }
-
-      if (normalizedTargets.length > 1) {
-        console.info(
-          `[export] format=${format} count=${normalizedTargets.length} totalKB=${Math.round(exportBytes / 1024)} elapsedMs=${exportMs}`
-        )
-      } else {
-        console.info(
-          `[export] format=${format} count=1 totalKB=${Math.round(exportBytes / 1024)} elapsedMs=${exportMs}`
-        )
-      }
-    } catch (exportError) {
-      setError(
-        exportError instanceof Error ? exportError.message : 'Export failed unexpectedly'
-      )
-    } finally {
-      setIsExporting(false)
-      setIsExportMenuOpen(false)
-    }
-  }
-
-  const isExportControlDisabled = (): boolean => !graphState() || isExporting()
-  const isExportAllPermutationsDisabled = (): boolean =>
-    isExportControlDisabled() || palette().length < 2
-
-  const handleExportButtonToggle = (event: Event): void => {
-    if (isExportControlDisabled()) {
-      return
-    }
-
-    event.preventDefault()
-    event.stopPropagation()
-    setIsAdvancedMenuOpen(false)
-    setIsExportMenuOpen((open) => !open)
-  }
-
-  const closeExportMenu = (): void => {
-    setIsExportMenuOpen(false)
-  }
-
-  const handleAdvancedButtonToggle = (event: Event): void => {
-    event.preventDefault()
-    event.stopPropagation()
-    setIsExportMenuOpen(false)
-    setIsAdvancedMenuOpen((open) => !open)
-  }
-
-  const closeAdvancedMenu = (): void => {
-    setIsAdvancedMenuOpen(false)
-  }
-
-  const handleFileLoad = async (blob: Blob): Promise<void> => {
-    setError(null)
-
-    try {
-      const dimensions = await readImageDimensions(blob)
-      const nextAssetId = createAssetId()
-      const nextState = createEditorGraphState({
-        assetId: nextAssetId,
-        width: dimensions.width,
-        height: dimensions.height,
-      })
-
-      setAssetId(nextAssetId)
-      setGraphState(nextState)
-      await orchestrator.loadAsset(nextAssetId, blob)
-      releasePermutationUrls([])
-      setPermutationCards([])
-      scheduleLiveRender()
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Unable to load file')
-    }
-  }
-
-  onMount(() => {
-    void orchestrator.init()
-    void detectExportCapabilities().then((nextCapabilities) => {
-      setCapabilities(nextCapabilities)
-      if (!capabilityForFormat(nextCapabilities, exportFormat())) {
-        if (nextCapabilities.png) {
-          setExportFormat('png')
-        } else if (nextCapabilities.jpeg) {
-          setExportFormat('jpeg')
-        }
-      }
-    })
-
-    const closeMenusOnOutsideInteraction = (event: PointerEvent): void => {
-      const target = event.target
-      if (!target || !(target instanceof Node)) {
-        return
-      }
-
-      if (
-        isExportMenuOpen() &&
-        exportMenuRef &&
-        exportButtonRef &&
-        !exportMenuRef.contains(target) &&
-        !exportButtonRef.contains(target)
-      ) {
-        closeExportMenu()
-      }
-
-      if (
-        isAdvancedMenuOpen() &&
-        advancedMenuRef &&
-        advancedButtonRef &&
-        !advancedMenuRef.contains(target) &&
-        !advancedButtonRef.contains(target)
-      ) {
-        closeAdvancedMenu()
-      }
-    }
-
-    window.addEventListener('pointerdown', closeMenusOnOutsideInteraction)
-    onCleanup(() => {
-      window.removeEventListener('pointerdown', closeMenusOnOutsideInteraction)
-    })
-
-    const updateViewportFromRef = (): void => {
-      if (!viewportRef) {
-        return
-      }
-
-      const rect = viewportRef.getBoundingClientRect()
-      setViewportSize({
-        width: Math.max(320, Math.floor(rect.width)),
-        height: Math.max(240, Math.floor(rect.height)),
-      })
-      scheduleLiveRender({ refreshCards: false })
-    }
-
-    if (viewportRef) {
-      const observer = new ResizeObserver(updateViewportFromRef)
-      observer.observe(viewportRef)
-      onCleanup(() => observer.disconnect())
-      window.addEventListener('resize', updateViewportFromRef)
-      onCleanup(() => {
-        window.removeEventListener('resize', updateViewportFromRef)
-      })
-    }
-  })
-
-  createEffect(() => {
-    const state = graphState()
-    const loadedAssetId = assetId()
-    const colorState = palette()
-    const midpoint = sigmoidMidpoint()
-    const strength = sigmoidStrength()
-    const mode = previewMode()
-    const limit = previewLimit()
-    const depth = previewPermutationDepth()
-    const viewport = viewportSize()
-
-    void state
-    void loadedAssetId
-    void colorState
-    void midpoint
-    void strength
-    void mode
-    void limit
-    void depth
-    void viewport
-    if (viewport.width > 0 && viewport.height > 0) {
-      scheduleLiveRender({ refreshCards: false })
-    }
-  })
-
-  createEffect(() => {
-    persistSettings({
-      palette: palette(),
-      sigmoidMidpoint: sigmoidMidpoint(),
-      sigmoidStrength: sigmoidStrength(),
-      previewLimit: previewLimit(),
-      previewPermutationDepth: previewPermutationDepth(),
-      exportFormat: exportFormat(),
-      exportQuality: exportQuality(),
-      exportLongEdge: exportLongEdge(),
-      exportAllPermutations: exportAllPermutations(),
-      previewMode: previewMode(),
-    })
-  })
-
-  createEffect(() => {
-    setIsPermutationDrawerOpen(Boolean(assetId()) && palette().length >= 2)
-  })
-
-  const openImageFromFile = (file: File): void => {
-    if (!isSupportedImageFile(file)) {
-      setError(invalidFormatMessage)
-      return
-    }
-
-    setError(null)
-    void handleFileLoad(file)
-  }
-
-  const handleOpenImage = (event: Event): void => {
-    const inputElement = event.currentTarget
-    if (!inputElement || !(inputElement instanceof HTMLInputElement)) {
-      return
-    }
-
-    const files = inputElement.files
-    if (!files || files.length === 0) {
-      return
-    }
-
-    const nextFile = files[0]
-    if (!nextFile) {
-      return
-    }
-
-    openImageFromFile(nextFile)
-    inputElement.value = ''
-  }
-
-  const handleViewportDragEnter = (event: DragEvent): void => {
-    event.preventDefault()
-    event.stopPropagation()
-
-    if (!event.dataTransfer) {
-      return
-    }
-
-    const hasFiles = event.dataTransfer.types.includes('Files')
-    if (!hasFiles) {
-      return
-    }
-
-    setIsDragActive(true)
-  }
-
-  const handleViewportDragOver = (event: DragEvent): void => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.dataTransfer) {
-      return
-    }
-
-    event.dataTransfer.dropEffect = 'copy'
-    setIsDragActive(true)
-  }
-
-  const handleViewportDragLeave = (event: DragEvent): void => {
-    event.preventDefault()
-    event.stopPropagation()
-    const currentTarget = event.currentTarget as HTMLDivElement | null
-    const relatedTarget = event.relatedTarget
-    if (
-      !currentTarget ||
-      !relatedTarget ||
-      (relatedTarget !== currentTarget &&
-        !currentTarget.contains(relatedTarget as Node))
-    ) {
-      setIsDragActive(false)
-    }
-  }
-
-  const handleViewportDrop = (event: DragEvent): void => {
-    event.preventDefault()
-    event.stopPropagation()
-    setIsDragActive(false)
-
-    const files = event.dataTransfer?.files
-    if (!files || files.length === 0) {
-      setError('Drop a valid image file to continue.')
-      return
-    }
-
-    const nextFile = files[0]
-    if (!nextFile) {
-      setError('Drop a valid image file to continue.')
-      return
-    }
-
-    if (!isSupportedImageFile(nextFile)) {
-      setError(invalidFormatMessage)
-      return
-    }
-
-    setError(null)
-    void handleFileLoad(nextFile)
-  }
-
-  const openImagePicker = (): void => {
-    if (!fileInputRef) {
-      return
-    }
-
-    fileInputRef.click()
-  }
-
-  const permutationReadyCount = (): number => {
-    const cards = permutationCards()
-    let ready = 0
-    for (const card of cards) {
-      if (card.url) {
-        ready += 1
-      }
-    }
-
-    return ready
-  }
-
-  const resetSettingsToDefaults = (): void => {
-    setPalette(initialPalette)
-    setSigmoidMidpoint(DEFAULT_SIGMOID_MIDPOINT)
-    setSigmoidStrength(DEFAULT_SIGMOID_STRENGTH)
-    setPreviewMode('filtered')
-    setPreviewLimit(PERMUTATION_CARD_LIMIT)
-    setPreviewPermutationDepth(MAX_PERMUTATION_INPUT)
-    setExportFormat('png')
-    setExportQuality(DEFAULT_EXPORT_QUALITY)
-    setExportLongEdge(null)
-    setExportAllPermutations(false)
-    setIsAdvancedMenuOpen(false)
-    clearPersistedSettings()
-    scheduleLiveRender()
-  }
-
-  onCleanup(() => {
-    orchestrator.dispose()
-    if (previewDebounceTimer !== undefined) {
-      window.clearTimeout(previewDebounceTimer)
-    }
-    if (permutationDebounceTimer !== undefined) {
-      window.clearTimeout(permutationDebounceTimer)
-    }
-    releasePermutationUrls([])
-  })
-
-  return (
-    <main class="editor-shell">
-      <header class="editor-topbar">
-        <h1 class="editor-title">Tritonize</h1>
-      </header>
-
-      <section
-        class="editor-viewport-wrap"
-        classList={{ 'drawer-open': isPermutationDrawerOpen() }}
-      >
-        <section class="viewport-panel">
-          <div
-            class="viewport"
-            classList={{ dragActive: isDragActive() }}
-            ref={viewportRef}
-            onClick={openImagePicker}
-            onDragEnter={handleViewportDragEnter}
-            onDragOver={handleViewportDragOver}
-            onDragLeave={handleViewportDragLeave}
-            onDrop={handleViewportDrop}
-            role="button"
-            tabIndex={0}
-          >
-            <canvas ref={canvasRef} />
-            <Show when={!assetId()}>
-              <div class="viewport-overlay">
-                <p>Drop an image here to load</p>
-                <p>or click to choose a file</p>
-              </div>
-            </Show>
-            <Show when={assetId()}>
-              <div class="export-menu-wrapper viewport-export-menu">
-                <button
-                  ref={exportButtonRef}
-                  class="viewport-export-icon"
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    handleExportButtonToggle(event)
-                  }}
-                  title="Export options"
-                  aria-label="Open export options"
-                  aria-haspopup="true"
-                  aria-expanded={isExportMenuOpen()}
-                  disabled={isExportControlDisabled()}
-                >
-                  <span aria-hidden="true">⤓</span>
-                </button>
-
-                <Show when={isExportMenuOpen()}>
-                  <div
-                    class="export-tooltip"
-                    ref={exportMenuRef}
-                    role="menu"
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        closeExportMenu()
-                      }
-                    }}
-                  >
-                    <label>
-                      <span>Format</span>
-                      <select
-                        value={exportFormat()}
-                        onChange={(event) =>
-                          setExportFormat(
-                            event.currentTarget.value as
-                              | 'jpeg'
-                              | 'png'
-                              | 'webp'
-                              | 'avif'
-                              | 'tiff'
-                          )
-                        }
-                      >
-                        <For each={exportFormats}>
-                          {(format) => (
-                            <option
-                              value={format}
-                              disabled={!capabilityForFormat(capabilities(), format)}
-                            >
-                              {format.toUpperCase()}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </label>
-
-                    <label>
-                      <span>Quality ({exportQuality().toFixed(2)})</span>
-                      <input
-                        type="range"
-                        min="0.1"
-                        max="1"
-                        step="0.01"
-                        value={exportQuality()}
-                        onInput={(event) => setExportQuality(Number(event.currentTarget.value))}
-                      />
-                    </label>
-
-                    <label>
-                      <span>Target long edge (px)</span>
-                      <input
-                        type="number"
-                        placeholder="auto"
-                        value={exportLongEdge() ?? ''}
-                        onInput={(event) => {
-                          const value = event.currentTarget.value
-                          setExportLongEdge(value === '' ? null : Number(value))
-                        }}
-                      />
-                    </label>
-
-                    <label class="export-all-option">
-                      <input
-                        type="checkbox"
-                        checked={exportAllPermutations()}
-                        disabled={isExportAllPermutationsDisabled()}
-                        onChange={(event) =>
-                          setExportAllPermutations(event.currentTarget.checked)
-                        }
-                      />
-                      <span>Export all previews</span>
-                    </label>
-
-                    <button
-                      class="primary"
-                      onClick={() => {
-                        closeExportMenu()
-                        void requestExport()
-                      }}
-                      disabled={isExportControlDisabled()}
-                    >
-                      {exportAllPermutations() ? 'Export all' : 'Export'}
-                    </button>
-                  </div>
-                </Show>
-              </div>
-            </Show>
-            <Show when={isDragActive() && !assetId()}>
-              <div class="viewport-overlay drag">
-                <p>Drop image to load</p>
-              </div>
-            </Show>
-            <Show when={isDragActive() && assetId()}>
-              <div class="viewport-overlay drag">
-                <p>Drop image to replace</p>
-              </div>
-            </Show>
-            <Show when={error()}>
-              {(message) => <p class="viewport-error">{message()}</p>}
-            </Show>
-          </div>
-        </section>
-
-        <aside
-          class="panel permutations-panel"
-          classList={{ open: isPermutationDrawerOpen() }}
-        >
-          <div class="permutations-header">
-            <h2>Previews</h2>
-            <Show when={permutationCards().length > 0}>
-              <span class="permutations-count">
-                {permutationReadyCount()}/{permutationCards().length}
-              </span>
-            </Show>
-          </div>
-          <Show when={!assetId()}>
-            <p class="helper">Load an image to generate preview variants.</p>
-          </Show>
-          <Show when={assetId() && palette().length < 2}>
-            <p class="helper">Add a second color to generate preview variants.</p>
-          </Show>
-          <Show
-            when={
-              assetId() &&
-              permutationCards().length > 0 &&
-              permutationReadyCount() < permutationCards().length
-            }
-          >
-            <p class="helper permutation-progress">
-              Rendering {permutationReadyCount()} of {permutationCards().length}
-            </p>
-          </Show>
-          <Show when={assetId() && palette().length >= 2}>
-            <Show when={palette().length === 2}>
-              <p class="helper">Add one more color to generate preview variants</p>
-            </Show>
-
-            <div class="permutation-grid">
-              <For each={permutationCards()}>
-                {(card) => (
-                  <button
-                    classList={{
-                      'perm-card': true,
-                      selected: card.selected,
-                    }}
-                    onClick={() => applyPalette(card.colors)}
-                  >
-                    <Show
-                      when={card.url}
-                      fallback={
-                        <div class="perm-fallback">
-                          <span>{card.loading ? 'Preparing…' : 'Unavailable'}</span>
-                        </div>
-                      }
-                    >
-                      {(url) => <img src={url()} alt={card.label} />}
-                    </Show>
-                    <div class="perm-swatches" aria-hidden="true">
-                      <For each={card.colors}>
-                        {(color) => (
-                          <span style={{ 'background-color': rgbToHex(color) }} />
-                        )}
-                      </For>
-                    </div>
-                  </button>
-                )}
-              </For>
-            </div>
-          </Show>
-        </aside>
-      </section>
-      <input
-        ref={fileInputRef}
-        class="hidden-file-input"
-        type="file"
-        accept={FILE_INPUT_ACCEPT}
-        onChange={handleOpenImage}
-      />
-
-      <footer class="editor-toolbar panel">
-        <div class="toolbar-groups">
-          <section class="toolbar-group">
-            <h3>Palette</h3>
-            <div class="palette-grid">
-              <For each={palette()}>
-                {(color, index) => (
-                  <div class="palette-entry">
-                    <label>
-                      <span class="palette-label">#{index() + 1}</span>
-                      <input
-                        type="color"
-                        value={rgbToHex(color)}
-                        onInput={(event) => handleColorChange(index(), event)}
-                      />
-                    </label>
-                    <div class="palette-actions">
-                      <button
-                        class="inline"
-                        onClick={() => shiftColor(index(), index() - 1)}
-                        disabled={index() === 0}
-                        title="Move Left"
-                      >
-                        ←
-                      </button>
-                      <button
-                        class="inline"
-                        onClick={() => shiftColor(index(), index() + 1)}
-                        disabled={index() === palette().length - 1}
-                        title="Move Right"
-                      >
-                        →
-                      </button>
-                      <button
-                        class="inline danger"
-                        onClick={() => removeColor(index())}
-                        disabled={palette().length <= 2}
-                        title="Remove"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </For>
-            </div>
-
-            <div class="inline-actions">
-              <div class="compare-toggle" role="group" aria-label="Preview mode">
-                <button
-                  classList={{
-                    'toolbar-action': true,
-                    active: previewMode() === 'original',
-                  }}
-                  onClick={() => setPreviewMode('original')}
-                  disabled={!assetId()}
-                >
-                  Original
-                </button>
-                <button
-                  classList={{
-                    'toolbar-action': true,
-                    active: previewMode() === 'filtered',
-                  }}
-                  onClick={() => setPreviewMode('filtered')}
-                  disabled={!assetId()}
-                >
-                  Filtered
-                </button>
-              </div>
-
-              <button
-                class="toolbar-action"
-                onClick={addColor}
-                disabled={palette().length >= MAX_COLORS}
-              >
-                Add Color
-              </button>
-              <button class="toolbar-action subtle" onClick={resetSettingsToDefaults}>
-                Defaults
-              </button>
-
-              <div class="advanced-trigger-wrap">
-                <button
-                  ref={advancedButtonRef}
-                  class="advanced-trigger toolbar-action"
-                  onClick={handleAdvancedButtonToggle}
-                  aria-haspopup="true"
-                  aria-expanded={isAdvancedMenuOpen()}
-                >
-                  Advanced
-                </button>
-
-                <Show when={isAdvancedMenuOpen()}>
-                  <div
-                    class="advanced-panel"
-                    ref={advancedMenuRef}
-                    role="menu"
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        closeAdvancedMenu()
-                      }
-                    }}
-                  >
-                    <label>
-                      <span>Sigmoid midpoint ({sigmoidMidpoint().toFixed(2)})</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={sigmoidMidpoint()}
-                        onInput={(event) => {
-                          setSigmoidMidpoint(Number(event.currentTarget.value))
-                          scheduleLiveRender()
-                        }}
-                      />
-                    </label>
-                    <label>
-                      <span>Sigmoid strength ({sigmoidStrength().toFixed(2)})</span>
-                      <input
-                        type="range"
-                        min={0.05}
-                        max={4}
-                        step={0.05}
-                        value={sigmoidStrength()}
-                        onInput={(event) => {
-                          setSigmoidStrength(Number(event.currentTarget.value))
-                          scheduleLiveRender()
-                        }}
-                      />
-                    </label>
-                    <label>
-                      <span>Preview count ({previewLimit()})</span>
-                      <input
-                        type="range"
-                        min={MIN_PREVIEW_LIMIT}
-                        max={MAX_PREVIEW_LIMIT}
-                        step={1}
-                        value={previewLimit()}
-                        onInput={(event) => {
-                          setPreviewLimit(Number(event.currentTarget.value))
-                          scheduleLiveRender()
-                        }}
-                      />
-                    </label>
-                    <label>
-                      <span>
-                        Permutation depth (
-                        {Math.min(
-                          palette().length,
-                          MAX_PERMUTATION_INPUT,
-                          Math.max(2, previewPermutationDepth())
-                        )}
-                        )
-                      </span>
-                      <input
-                        type="range"
-                        min={2}
-                        max={Math.max(2, Math.min(palette().length, MAX_PERMUTATION_INPUT))}
-                        step={1}
-                        value={Math.min(
-                          Math.max(2, previewPermutationDepth()),
-                          Math.max(2, Math.min(palette().length, MAX_PERMUTATION_INPUT))
-                        )}
-                        onInput={(event) => {
-                          setPreviewPermutationDepth(Number(event.currentTarget.value))
-                          scheduleLiveRender()
-                        }}
-                      />
-                    </label>
-                  </div>
-                </Show>
-              </div>
-            </div>
-          </section>
-
-        </div>
-      </footer>
-    </main>
-  )
+	const orchestrator = new EditorRenderOrchestrator()
+	const saved = loadPersistedSettings()
+	const [source, setSource] = createSignal<Source | null>(null)
+	const [opening, setOpening] = createSignal(false)
+	const [error, setError] = createSignal('')
+	const [dropping, setDropping] = createSignal(false)
+	const [selectedTab, setSelectedTab] = createSignal('Palette')
+	const [edit, setEdit] = createSignal<Edit>(
+		saved
+			? {
+					colors: saved.palette,
+					basis: saved.palette,
+					sigmoidMidpoint: saved.sigmoidMidpoint,
+					sigmoidStrength: saved.sigmoidStrength,
+				}
+			: defaultEdit
+	)
+	const [back, setBack] = createSignal<Edit[]>([])
+	const [forward, setForward] = createSignal<Edit[]>([])
+	const [mode, setMode] = createSignal<PreviewMode>(
+		saved?.previewMode ?? 'filtered'
+	)
+	const [peek, setPeek] = createSignal(false)
+	const [limit, setLimit] = createSignal(
+		saved?.previewLimit ?? PERMUTATION_CARD_LIMIT
+	)
+	const [depth, setDepth] = createSignal(
+		saved?.previewPermutationDepth ?? MAX_PERMUTATION_INPUT
+	)
+	const [caps, setCaps] = createSignal<ExportCapabilities>(
+		DEFAULT_EXPORT_CAPABILITIES
+	)
+	const [format, setFormat] = createSignal<ExportFormat>(
+		saved?.exportFormat ?? 'png'
+	)
+	const [quality, setQuality] = createSignal(
+		saved?.exportQuality ?? DEFAULT_EXPORT_QUALITY
+	)
+	const [longEdge, setLongEdge] = createSignal(saved?.exportLongEdge ?? null)
+	const [all, setAll] = createSignal(saved?.exportAllPermutations ?? false)
+	const [progress, setProgress] = createSignal('')
+	const [viewport, setViewport] = createSignal({ width: 900, height: 600 })
+	const [zoom, setZoom] = createSignal(1)
+	const [offset, setOffset] = createSignal({ x: 0, y: 0 })
+	const [dragFrom, setDragFrom] = createSignal(-1)
+	const [dragTo, setDragTo] = createSignal(-1)
+	const [scrollBounds, setScrollBounds] = createSignal({
+		left: false,
+		right: false,
+	})
+	const [drawing, setDrawing] = createSignal(false)
+	const [variantMenu, setVariantMenu] = createSignal(false)
+	const [fullView, setFullView] = createSignal(false)
+	const colors = createMemo(() => edit().colors)
+	const original = () => peek() || mode() === 'original'
+	const busy = () => opening() || Boolean(progress())
+	const basis = createMemo(() => edit().basis)
+	const length = createMemo(() => colors().length)
+	const depthUsed = () => Math.min(length(), depth(), MAX_PERMUTATION_INPUT)
+	const variants = createMemo(() => {
+		const base = basis()
+		const n = depthUsed()
+		const tail = base.slice(n)
+		return generatePermutations(base.slice(0, n), limit()).map((row) => [
+			...row,
+			...tail,
+		])
+	})
+	const activeIndex = createMemo(() =>
+		variants().findIndex((row) => palettesMatch(row, colors()))
+	)
+	const activePreset = () =>
+		presets.findIndex((preset) => palettesMatch(preset.colors, colors()))
+	const scale = createMemo(() => {
+		const s = source()
+		if (!s) return 1
+		return Math.min(
+			viewport().width / s.width,
+			viewport().height / s.height
+		)
+	})
+	const fit = createMemo(() => {
+		const s = source()
+		return {
+			w: Math.max(1, Math.round(scale() * (s?.width ?? 1))),
+			h: Math.max(1, Math.round(scale() * (s?.height ?? 1))),
+		}
+	})
+	const sliderDepthMax = () =>
+		Math.min(colors().length, MAX_PERMUTATION_INPUT)
+	let file!: HTMLInputElement
+	let canvas!: HTMLCanvasElement
+	let stage!: HTMLDivElement
+	let list!: HTMLDivElement
+	let dialog!: HTMLDialogElement
+	let settings!: HTMLDivElement
+	let playing = true
+	let lastKey = ''
+	let lastChange = 0
+	let previewFrame = 0
+	let inFlight = false
+	let pending: {
+		source: Source
+		edit: Edit
+		width: number
+		height: number
+	} | null = null
+	const thumbs: HTMLCanvasElement[] = []
+	let variantFrame = 0
+	let lastTone: {
+		sample: ToneSample
+		midpoint: number
+		strength: number
+		count: number
+		map: ReturnType<typeof mapTones>
+	} | null = null
+
+	function update(next: Edit, key = '') {
+		const previous = edit()
+		if (
+			palettesMatch(previous.colors, next.colors) &&
+			previous.sigmoidMidpoint === next.sigmoidMidpoint &&
+			previous.sigmoidStrength === next.sigmoidStrength &&
+			palettesMatch(previous.basis, next.basis)
+		)
+			return
+		const now = performance.now()
+		batch(() => {
+			if (!key || key !== lastKey || now - lastChange > 500)
+				setBack((b) => [...b.slice(-59), previous])
+			lastKey = key
+			lastChange = now
+			setForward([])
+			setMode('filtered')
+			setEdit(next)
+		})
+	}
+
+	function history(undo: boolean) {
+		const from = undo ? back() : forward()
+		const last = from.at(-1)
+		if (!last) return
+		lastKey = ''
+		batch(() => {
+			if (undo) {
+				setForward([...forward(), edit()])
+				setBack(from.slice(0, -1))
+			} else {
+				setBack([...back(), edit()])
+				setForward(from.slice(0, -1))
+			}
+			setEdit(last)
+			if (activeIndex() < 0) setEdit({ ...last, basis: last.colors })
+			setMode('filtered')
+		})
+	}
+
+	function changePalette(next: readonly RGB[], key = '') {
+		update({ ...edit(), colors: next, basis: next }, key)
+		list?.scrollTo({ left: 0 })
+	}
+
+	function colorChange(index: number, hex: string) {
+		if (!/^#?[\da-f]{6}$/i.test(hex)) return
+		const next = [...colors()]
+		next[index] = hexToRgb(hex)
+		changePalette(next, 'color' + index)
+	}
+
+	function moveColor(from: number, to: number) {
+		if (from < 0 || to < 0 || to >= colors().length || from === to) return
+		const next = [...colors()]
+		const [value] = next.splice(from, 1)
+		if (value) {
+			next.splice(to, 0, value)
+			changePalette(next)
+		}
+	}
+
+	function addColor() {
+		const next = [...colors()]
+		if (next.length >= MAX_COLORS) return
+		const last = next.at(-1)!
+		const before = next.at(-2)!
+		const average = (i: 0 | 1 | 2) => Math.round((last[i] + before[i]) / 2)
+		next.splice(next.length - 1, 0, [average(0), average(1), average(2)])
+		changePalette(next)
+	}
+
+	function reorderStart(e: PointerEvent, i: number) {
+		if (e.button !== 0) return
+		const el = e.currentTarget as HTMLElement
+		el.setPointerCapture(e.pointerId)
+		setDragFrom(i)
+		setDragTo(i)
+		el.onpointermove = (move) => {
+			const row = document
+				.elementFromPoint(move.clientX, move.clientY)
+				?.closest('[data-tone]')
+			if (row) setDragTo(Number(row.getAttribute('data-tone')))
+		}
+		const end = () => {
+			el.onpointerup = el.onpointermove = el.onpointercancel = null
+			setDragFrom(-1)
+			setDragTo(-1)
+		}
+		el.onpointerup = () => {
+			moveColor(dragFrom(), dragTo())
+			end()
+		}
+		el.onpointercancel = end
+	}
+
+	function fitImage() {
+		setZoom(1)
+		setOffset({ x: 0, y: 0 })
+	}
+	function zoomBy(factor: number) {
+		const next = clampNumber(zoom() * factor, 0.5, 5)
+		setZoom(next)
+		const maxX = Math.max(0, (fit().w * next - viewport().width) / 2)
+		const maxY = Math.max(0, (fit().h * next - viewport().height) / 2)
+		setOffset(({ x, y }) => ({
+			x: clampNumber(x, -maxX, maxX),
+			y: clampNumber(y, -maxY, maxY),
+		}))
+	}
+
+	function pan(e: PointerEvent) {
+		if (zoom() <= 1 || e.button !== 0) return
+		const target = e.currentTarget as HTMLElement
+		target.setPointerCapture(e.pointerId)
+		const x = offset().x - e.clientX
+		const y = offset().y - e.clientY
+		const maxX = Math.max(0, (fit().w * zoom() - viewport().width) / 2)
+		const maxY = Math.max(0, (fit().h * zoom() - viewport().height) / 2)
+		target.onpointermove = (move) =>
+			setOffset({
+				x: clampNumber(x + move.clientX, -maxX, maxX),
+				y: clampNumber(y + move.clientY, -maxY, maxY),
+			})
+		target.onpointerup = target.onpointercancel = () => {
+			target.onpointermove =
+				target.onpointerup =
+				target.onpointercancel =
+					null
+		}
+	}
+
+	async function load(blob: Blob, name: string) {
+		if (busy() || !playing) return
+		setOpening(true)
+		setError('')
+		const url = URL.createObjectURL(blob)
+		const id = createAssetId()
+		const image = new Image()
+		image.src = url
+		try {
+			const [, sample] = await Promise.all([
+				orchestrator.loadAsset(id, blob),
+				image.decode().then(() => sampleImage(image)),
+			])
+			if (!playing) {
+				URL.revokeObjectURL(url)
+				return
+			}
+			const width = image.naturalWidth
+			const height = image.naturalHeight
+			const graph = createEditorGraphState({ assetId: id, width, height })
+			const previous = source()
+			batch(() => {
+				fitImage()
+				setDrawing(true)
+				setSource({ id, graph, url, name, width, height, sample })
+			})
+			if (previous) {
+				URL.revokeObjectURL(previous.url)
+				void orchestrator.disposeAsset(previous.id)
+			}
+		} catch {
+			URL.revokeObjectURL(url)
+			void orchestrator.disposeAsset(id)
+			setError(
+				'This image could not be opened. Try a PNG, JPEG or WebP file.'
+			)
+		} finally {
+			setOpening(false)
+		}
+	}
+
+	function openFile(file: File | undefined) {
+		if (!file) return
+		if (!isSupportedImageFile(file)) {
+			setError('Choose a PNG, JPEG, WebP, AVIF or TIFF image.')
+			return
+		}
+		void load(file, file.name)
+	}
+
+	async function openSample() {
+		try {
+			const response = await fetch('/ksampleImage.jpg')
+			if (!response.ok) throw new Error('Sample unavailable')
+			const blob = await response.blob()
+			if (!source()) await load(blob, 'World Cup.jpg')
+		} catch {
+			setError('Could not open the sample. Drop a photo to start.')
+		}
+	}
+
+	function schedulePreview() {
+		if (!playing || inFlight || previewFrame || !pending) return
+		previewFrame = requestAnimationFrame(async () => {
+			previewFrame = 0
+			const job = pending
+			if (!job || !playing) return
+			pending = null
+			inFlight = true
+			try {
+				const result = await orchestrator.renderPreview({
+					assetId: job.source.id,
+					nodePath: createTritonizerPath(
+						job.source.graph,
+						job.edit,
+						job.edit.colors
+					),
+					width: job.width,
+					height: job.height,
+					zoom: 1,
+					panX: 0,
+					panY: 0,
+				})
+				const bitmap = result.bitmap
+				if (playing && source() === job.source) {
+					if (canvas.width !== bitmap.width)
+						canvas.width = bitmap.width
+					if (canvas.height !== bitmap.height)
+						canvas.height = bitmap.height
+					canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
+					setDrawing(false)
+				}
+				bitmap.close()
+			} catch (err) {
+				if (source() === job.source) {
+					setError(
+						err instanceof Error
+							? err.message
+							: 'Preview unavailable.'
+					)
+					setDrawing(false)
+				}
+			} finally {
+				inFlight = false
+				schedulePreview()
+			}
+		})
+	}
+
+	createEffect(() => {
+		const src = source()
+		if (!src) return
+		const ratio = Math.min(
+			1,
+			scale() * devicePixelRatio() * Math.max(1, zoom())
+		)
+		pending = {
+			source: src,
+			edit: edit(),
+			width: Math.max(1, Math.round(src.width * ratio)),
+			height: Math.max(1, Math.round(src.height * ratio)),
+		}
+		schedulePreview()
+	})
+
+	const toneMidpoint = createMemo(() => edit().sigmoidMidpoint)
+	const toneStrength = createMemo(() => edit().sigmoidStrength)
+	createEffect(() => {
+		const sample = source()?.sample
+		const rows = variants()
+		const midpoint = toneMidpoint()
+		const strength = toneStrength()
+		const count = length()
+		if (!sample) return
+		if (variantFrame) cancelAnimationFrame(variantFrame)
+		variantFrame = requestAnimationFrame(() => {
+			variantFrame = 0
+			if (
+				!lastTone ||
+				lastTone.sample !== sample ||
+				lastTone.midpoint !== midpoint ||
+				lastTone.strength !== strength ||
+				lastTone.count !== count
+			) {
+				lastTone = {
+					sample,
+					midpoint,
+					strength,
+					count,
+					map: mapTones(sample, midpoint, strength, count),
+				}
+			}
+			const map = lastTone.map
+			rows.forEach((row, i) => {
+				const thumbnail = thumbs[i]
+				if (thumbnail) drawVariant(thumbnail, map, row)
+			})
+			measureStrip()
+		})
+	})
+
+	createEffect(() => {
+		persistSettings({
+			palette: colors(),
+			sigmoidMidpoint: edit().sigmoidMidpoint,
+			sigmoidStrength: edit().sigmoidStrength,
+			previewLimit: limit(),
+			previewPermutationDepth: depth(),
+			previewMode: mode(),
+			exportFormat: format(),
+			exportQuality: quality(),
+			exportLongEdge: longEdge(),
+			exportAllPermutations: all(),
+		})
+	})
+
+	function measureStrip() {
+		if (!list) return
+		setScrollBounds({
+			left: list.scrollLeft > 1,
+			right: list.scrollLeft + list.clientWidth < list.scrollWidth - 2,
+		})
+	}
+
+	function chooseVariant(index: number) {
+		const next = variants()[index]
+		if (!next) return
+		update({ ...edit(), colors: next })
+		setMode('filtered')
+		list.children[index]?.scrollIntoView({
+			block: 'nearest',
+			inline: 'nearest',
+		})
+	}
+
+	function changeDepthOrLimit(isDepth: boolean, value: number) {
+		batch(() => {
+			setEdit({ ...edit(), basis: colors() })
+			if (isDepth) setDepth(value)
+			else setLimit(value)
+		})
+	}
+
+	function resetAdjustments() {
+		batch(() => {
+			update(defaultEdit)
+			setLimit(PERMUTATION_CARD_LIMIT)
+			setDepth(MAX_PERMUTATION_INPUT)
+			setMode('filtered')
+			fitImage()
+		})
+	}
+
+	async function exportImage() {
+		const src = source()
+		if (!src || busy()) return
+		const targets = all() ? variants() : [colors()]
+		const current = edit()
+		const extension = format()
+		const edge = longEdge()
+		if (!capabilityForFormat(caps(), extension)) {
+			setError('This format is unavailable.')
+			return
+		}
+		const options = decodeUnknownSync(ExportOptionsSchema, {
+			format: extension,
+			colorProfile: 'srgb',
+			metadataPolicy: 'preserve-when-possible',
+			...(extension === 'png' || extension === 'tiff'
+				? {}
+				: { quality: quality() }),
+			...(edge ? { targetLongEdge: edge } : {}),
+		})
+		try {
+			setError('')
+			for (let i = 0; i < targets.length; i++) {
+				setProgress(
+					targets.length === 1
+						? 'Exporting…'
+						: 'Exporting ' + (i + 1) + ' / ' + targets.length
+				)
+				const result = await orchestrator.queueExport({
+					assetId: src.id,
+					nodePath: createTritonizerPath(
+						src.graph,
+						current,
+						targets[i]!
+					),
+					exportOptions: options,
+				})
+				const url = URL.createObjectURL(result.blob)
+				const anchor = document.createElement('a')
+				anchor.href = url
+				const suffix =
+					targets.length > 1
+						? '-' + String(i + 1).padStart(2, '0')
+						: ''
+				anchor.download =
+					src.name.replace(/\.[^.]+$/, '') +
+					'-tritonize' +
+					suffix +
+					'.' +
+					(extension === 'jpeg' ? 'jpg' : extension)
+				anchor.click()
+				window.setTimeout(() => URL.revokeObjectURL(url), 15000)
+			}
+			dialog.close()
+		} catch (err) {
+			dialog.close()
+			setError(err instanceof Error ? err.message : 'Export failed.')
+		} finally {
+			setProgress('')
+		}
+	}
+
+	function keyDown(event: KeyboardEvent) {
+		if (dialog.open) return
+		if (event.key === 'Escape') {
+			setVariantMenu(false)
+			setFullView(false)
+			setError('')
+		}
+		if (
+			event.target instanceof HTMLInputElement ||
+			event.target instanceof HTMLSelectElement
+		)
+			return
+		if (event.metaKey || event.ctrlKey) {
+			if (event.key.toLowerCase() === 'z') {
+				event.preventDefault()
+				history(!event.shiftKey)
+			}
+			if (event.key.toLowerCase() === 'o') {
+				event.preventDefault()
+				if (!busy()) file.click()
+			}
+			return
+		}
+		if (
+			event.code === 'Space' &&
+			!(event.target instanceof HTMLButtonElement)
+		) {
+			event.preventDefault()
+			setPeek(true)
+		}
+		if (event.key === '\\') {
+			event.preventDefault()
+			setPeek(true)
+		}
+		if (event.key === '+' || event.key === '=') zoomBy(1.25)
+		if (event.key === '-') zoomBy(0.8)
+		if (event.key === '0') fitImage()
+		if (event.key.toLowerCase() === 'f') setFullView((v) => !v)
+		if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+			if ((event.target as HTMLElement)?.closest('.grip')) return
+			event.preventDefault()
+			chooseVariant(
+				(activeIndex() +
+					variants().length +
+					(event.key === 'ArrowRight' ? 1 : -1)) %
+					variants().length
+			)
+		}
+	}
+
+	onMount(() => {
+		const updateSize = () => {
+			const w = stage.clientWidth
+			const h = stage.clientHeight
+			const prev = viewport()
+			if (w > 0 && h > 0 && (prev.width !== w || prev.height !== h)) {
+				setViewport({ width: w, height: h })
+				setOffset({ x: 0, y: 0 })
+			}
+			measureStrip()
+		}
+		const observer = new ResizeObserver(updateSize)
+		observer.observe(stage)
+		observer.observe(list)
+		updateSize()
+		const keyUp = (event: KeyboardEvent) => {
+			if (event.code === 'Space' || event.key === '\\') setPeek(false)
+		}
+		const blur = () => setPeek(false)
+		const dismiss = (event: PointerEvent) => {
+			if (!settings?.contains(event.target as Node)) setVariantMenu(false)
+		}
+		window.addEventListener('keydown', keyDown)
+		window.addEventListener('keyup', keyUp)
+		window.addEventListener('blur', blur)
+		window.addEventListener('pointerdown', dismiss)
+		void detectExportCapabilities().then((value) => {
+			setCaps(value)
+			if (!capabilityForFormat(value, format())) setFormat('png')
+		})
+		void orchestrator.init().then(() => {
+			if (!new URLSearchParams(location.search).has('empty'))
+				void openSample()
+		})
+		onCleanup(() => {
+			playing = false
+			cancelAnimationFrame(previewFrame)
+			cancelAnimationFrame(variantFrame)
+			observer.disconnect()
+			window.removeEventListener('keydown', keyDown)
+			window.removeEventListener('keyup', keyUp)
+			window.removeEventListener('blur', blur)
+			window.removeEventListener('pointerdown', dismiss)
+			const src = source()
+			if (src) URL.revokeObjectURL(src.url)
+			orchestrator.dispose()
+		})
+	})
+
+	const pictureScale = () => percentage(scale() * zoom())
+	const scaledSource = () => {
+		const src = source()
+		if (!src) return ''
+		const ratio = Math.min(
+			1,
+			(longEdge() || Infinity) / Math.max(src.width, src.height)
+		)
+		return (
+			Math.max(1, Math.floor(src.width * ratio)) +
+			' × ' +
+			Math.max(1, Math.floor(src.height * ratio)) +
+			' px'
+		)
+	}
+
+	return (
+		<main
+			class="app"
+			classList={{ focus: fullView() }}
+			data-tab={selectedTab()}
+			onDragOver={(e) => {
+				if (!e.dataTransfer?.types.includes('Files')) return
+				e.preventDefault()
+				if (!busy()) setDropping(true)
+			}}
+			onDragLeave={(e) => {
+				if (!e.relatedTarget) setDropping(false)
+			}}
+			onDrop={(e) => {
+				e.preventDefault()
+				setDropping(false)
+				if (!busy()) openFile(e.dataTransfer?.files[0])
+			}}
+		>
+			<input
+				ref={file}
+				type="file"
+				hidden
+				accept={FILE_INPUT_ACCEPT}
+				aria-label="Choose image"
+				onChange={(e) => {
+					openFile(e.currentTarget.files?.[0])
+					e.currentTarget.value = ''
+				}}
+			/>
+			<header class="top">
+				<div class="file-group">
+					<h1>
+						<Logo />
+						<span>Tritonize</span>
+					</h1>
+					<i class="separator" />
+					<button
+						class="open"
+						title="Open an image (⌘O)"
+						aria-label="Open image"
+						disabled={busy()}
+						onClick={() => file.click()}
+					>
+						<Icon name="open" size={18} />
+						<span>Open</span>
+					</button>
+					<span class="filename" title={source()?.name}>
+						{source()?.name}
+					</span>
+				</div>
+				<div class="compare" role="group" aria-label="Compare image">
+					<button
+						aria-pressed={original()}
+						onClick={() => setMode('original')}
+						disabled={!source()}
+					>
+						Original
+					</button>
+					<button
+						aria-pressed={!original()}
+						onClick={() => setMode('filtered')}
+						disabled={!source()}
+					>
+						Filtered
+					</button>
+				</div>
+				<div class="actions">
+					<button
+						class="icon"
+						aria-label="Undo"
+						title="Undo (⌘Z)"
+						disabled={!back().length}
+						onClick={() => history(true)}
+					>
+						<Icon name="undo" />
+					</button>
+					<button
+						class="icon"
+						aria-label="Redo"
+						title="Redo (⇧⌘Z)"
+						disabled={!forward().length}
+						onClick={() => history(false)}
+					>
+						<Icon name="redo" />
+					</button>
+					<i class="separator" />
+					<button
+						class="primary"
+						aria-label="Export"
+						disabled={busy() || !source()}
+						onClick={() => dialog.showModal()}
+					>
+						<Icon name="export" size={17} />
+						<span>Export</span>
+					</button>
+				</div>
+			</header>
+
+			<section class="workbench" aria-label="Image preview">
+				<div
+					class="stage"
+					data-panning={zoom() > 1}
+					onPointerDown={pan}
+					onDblClick={() => (zoom() === 1 ? zoomBy(2) : fitImage())}
+				>
+					<div class="bounds" ref={stage}>
+						<div
+							class="art"
+							classList={{ unseen: !source() || drawing() }}
+							style={{
+								width: fit().w + 'px',
+								height: fit().h + 'px',
+								transform:
+									'translate(' +
+									offset().x +
+									'px,' +
+									offset().y +
+									'px) scale(' +
+									zoom() +
+									')',
+							}}
+						>
+							<canvas
+								ref={canvas}
+								aria-label="Filtered preview"
+								classList={{ unseen: original() }}
+							/>
+							<Show when={source()}>
+								{(src) => (
+									<img
+										src={src().url}
+										alt="Original"
+										draggable={false}
+										classList={{ unseen: !original() }}
+									/>
+								)}
+							</Show>
+						</div>
+					</div>
+					<Show when={!source() && !opening()}>
+						<div class="empty">
+							<Icon name="photo" size={36} />
+							<h2>Drop a photo here</h2>
+							<p>Images stay on your device.</p>
+							<button
+								class="primary"
+								disabled={busy()}
+								onClick={() => file.click()}
+							>
+								Choose a photo
+							</button>
+							<button
+								class="plain"
+								disabled={busy()}
+								onClick={() => void openSample()}
+							>
+								Try a sample
+							</button>
+						</div>
+					</Show>
+					<Show when={opening() || drawing()}>
+						<div role="status" class="loading">
+							Opening image…
+						</div>
+					</Show>
+				</div>
+				<div class="status">
+					<div class="size">
+						<Icon name="imageSize" size={15} />
+						{source()
+							? source()!.width + ' × ' + source()!.height + ' px'
+							: 'No image'}
+					</div>
+					<div class="zoom-tools">
+						<button
+							class="icon"
+							aria-label="Zoom out"
+							disabled={zoom() <= 0.5 || !source()}
+							onClick={() => zoomBy(0.8)}
+						>
+							<Icon name="remove" size={16} />
+						</button>
+						<button
+							class="zoom"
+							title="Fit image (0)"
+							onClick={fitImage}
+							disabled={!source()}
+						>
+							{pictureScale()}
+						</button>
+						<button
+							class="icon"
+							aria-label="Zoom in"
+							disabled={zoom() >= 5 || !source()}
+							onClick={() => zoomBy(1.25)}
+						>
+							<Icon name="add" size={16} />
+						</button>
+						<i class="separator" />
+						<button
+							class="icon"
+							title="Fit image (0)"
+							aria-label="Fit image"
+							disabled={!source()}
+							onClick={fitImage}
+						>
+							<Icon name="zoomFit" size={15} />
+						</button>
+					</div>
+					<div class="view-tools">
+						<button
+							class="peek"
+							aria-label="Hold to compare"
+							title="Hold to see original (backslash)"
+							onPointerDown={(e) => {
+								e.currentTarget.setPointerCapture(e.pointerId)
+								setPeek(true)
+							}}
+							onPointerCancel={() => setPeek(false)}
+							onPointerUp={() => setPeek(false)}
+							onKeyDown={(e) => {
+								if (e.key === ' ' || e.key === 'Enter')
+									setPeek(true)
+							}}
+							onKeyUp={() => setPeek(false)}
+							onBlur={() => setPeek(false)}
+						>
+							<Icon name="eye" size={16} />
+							<span>Hold to compare</span>
+						</button>
+						<button
+							class="icon focus-button"
+							title="Focus mode (F)"
+							aria-label="Focus mode"
+							aria-pressed={fullView()}
+							onClick={() => setFullView((v) => !v)}
+						>
+							<Icon name="focus" />
+						</button>
+					</div>
+				</div>
+				<Show when={error()}>
+					<div role="alert" class="error">
+						{error()}
+						<button
+							class="icon"
+							aria-label="Dismiss"
+							onClick={() => setError('')}
+						>
+							<Icon name="close" />
+						</button>
+					</div>
+				</Show>
+			</section>
+
+			<nav class="mobile-tabs" aria-label="Editing tools">
+				<For each={['Palette', 'Tone', 'Variants']}>
+					{(tab) => (
+						<button
+							aria-pressed={tab === selectedTab()}
+							onClick={() => setSelectedTab(tab)}
+						>
+							{tab}
+						</button>
+					)}
+				</For>
+			</nav>
+
+			<aside class="inspector" aria-label="Adjustments">
+				<div class="palette-block">
+					<div class="section-title">
+						<h2>
+							<span class="desktop-summary">Palette</span>
+							<span class="mobile-summary">
+								{colors().length} colors
+							</span>
+						</h2>
+						<div class="inline">
+							<button
+								class="icon mobile-reset"
+								aria-label="Reset adjustments"
+								title="Reset adjustments"
+								onClick={resetAdjustments}
+							>
+								<Icon name="reset" size={16} />
+							</button>
+							<button
+								class="icon"
+								title="Reverse colors"
+								aria-label="Reverse colors"
+								onClick={() =>
+									changePalette([...colors()].reverse())
+								}
+							>
+								<Icon name="reverse" />
+							</button>
+							<button
+								class="icon"
+								title="Add color"
+								aria-label="Add color"
+								disabled={colors().length >= MAX_COLORS}
+								onClick={addColor}
+							>
+								<Icon name="add" size={19} />
+							</button>
+						</div>
+					</div>
+					<div class="spectrum">
+						<Index each={colors()}>
+							{(color, i) => (
+								<label
+									title={
+										'Edit ' + toneLabel(i, colors().length)
+									}
+									style={{ background: rgbToHex(color()) }}
+								>
+									<input
+										type="color"
+										aria-label={
+											toneLabel(i, colors().length) +
+											' color'
+										}
+										value={rgbToHex(color())}
+										onInput={(e) =>
+											colorChange(
+												i,
+												e.currentTarget.value
+											)
+										}
+									/>
+								</label>
+							)}
+						</Index>
+					</div>
+					<div class="tones">
+						<Index each={colors()}>
+							{(color, i) => (
+								<div
+									class="tone-row"
+									data-tone={i}
+									classList={{
+										dragged: dragFrom() === i,
+										target:
+											dragFrom() !== i && dragTo() === i,
+									}}
+								>
+									<button
+										class="grip"
+										aria-label={
+											'Reorder ' +
+											toneLabel(i, colors().length)
+										}
+										title="Drag to reorder, or use the up and down arrows"
+										onPointerDown={(e) =>
+											reorderStart(e, i)
+										}
+										onKeyDown={(e) => {
+											if (
+												e.key !== 'ArrowDown' &&
+												e.key !== 'ArrowUp'
+											)
+												return
+											e.preventDefault()
+											const dest =
+												i +
+												(e.key === 'ArrowDown' ? 1 : -1)
+											moveColor(i, dest)
+											document
+												.querySelector<HTMLButtonElement>(
+													'[data-tone="' +
+														dest +
+														'"] .grip'
+												)
+												?.focus()
+										}}
+									>
+										<svg
+											aria-hidden="true"
+											viewBox="0 0 14 18"
+											width="14"
+											height="18"
+											fill="currentColor"
+										>
+											<circle cx="4.5" cy="4" r="1.25" />
+											<circle cx="9.5" cy="4" r="1.25" />
+											<circle cx="4.5" cy="9" r="1.25" />
+											<circle cx="9.5" cy="9" r="1.25" />
+											<circle cx="4.5" cy="14" r="1.25" />
+											<circle cx="9.5" cy="14" r="1.25" />
+										</svg>
+									</button>
+									<label
+										class="tone-name"
+										title="Choose color"
+									>
+										<span
+											style={{
+												background: rgbToHex(color()),
+											}}
+										/>
+										<input
+											type="color"
+											aria-label={
+												'Choose ' +
+												toneLabel(i, colors().length)
+											}
+											value={rgbToHex(color())}
+											onInput={(e) =>
+												colorChange(
+													i,
+													e.currentTarget.value
+												)
+											}
+										/>
+										{toneLabel(i, colors().length)}
+									</label>
+									<input
+										type="text"
+										class="hex"
+										aria-label={
+											toneLabel(i, colors().length) +
+											' hex'
+										}
+										maxlength="7"
+										spellcheck={false}
+										value={rgbToHex(color()).toUpperCase()}
+										onFocus={(e) =>
+											e.currentTarget.select()
+										}
+										onChange={(e) =>
+											colorChange(
+												i,
+												e.currentTarget.value.trim()
+											)
+										}
+										onBlur={(e) => {
+											e.currentTarget.value =
+												rgbToHex(color()).toUpperCase()
+										}}
+										onKeyDown={(e) => {
+											if (e.key === 'Escape') {
+												e.currentTarget.value =
+													rgbToHex(
+														color()
+													).toUpperCase()
+												e.currentTarget.blur()
+											}
+											if (e.key === 'Enter')
+												e.currentTarget.blur()
+										}}
+									/>
+									<button
+										class="icon delete"
+										disabled={colors().length <= 2}
+										title="Remove color"
+										aria-label={
+											'Remove ' +
+											toneLabel(i, colors().length)
+										}
+										onClick={() =>
+											changePalette(
+												colors().filter(
+													(_, j) => i !== j
+												)
+											)
+										}
+									>
+										<Icon name="close" size={15} />
+									</button>
+								</div>
+							)}
+						</Index>
+					</div>
+					<div class="presets">
+						<h3>Presets</h3>
+						<div>
+							<For each={presets}>
+								{(preset, i) => (
+									<button
+										aria-label={preset.name}
+										title={preset.name}
+										aria-pressed={i() === activePreset()}
+										onClick={() =>
+											changePalette(preset.colors)
+										}
+									>
+										<Mosaic colors={preset.colors} />
+									</button>
+								)}
+							</For>
+						</div>
+					</div>
+				</div>
+				<div class="tone-block">
+					<div class="section-title">
+						<h2>
+							<span class="desktop-summary">Tone</span>
+							<span class="mobile-summary">Luminance</span>
+						</h2>
+						<button
+							class="icon"
+							aria-label="Reset tone"
+							title="Reset tone"
+							onClick={() =>
+								update({
+									...edit(),
+									sigmoidMidpoint: DEFAULT_SIGMOID_MIDPOINT,
+									sigmoidStrength: DEFAULT_SIGMOID_STRENGTH,
+								})
+							}
+						>
+							<Icon name="reset" size={16} />
+						</button>
+					</div>
+					<div
+						class="histogram"
+						title="Image luminance mapped to palette colors"
+						role="img"
+						aria-label="Image luminance by palette color"
+					>
+						<Index each={source()?.sample.histogram ?? []}>
+							{(bin, i) => (
+								<i
+									style={{
+										height: Math.max(1, bin() * 98) + '%',
+										'--tone': rgbToHex(
+											colors()[
+												toneIndex(
+													(i + 0.5) / 96,
+													edit().sigmoidMidpoint,
+													edit().sigmoidStrength,
+													colors().length
+												)
+											]!
+										),
+									}}
+								/>
+							)}
+						</Index>
+					</div>
+					<Slider
+						label="Midpoint"
+						min={0}
+						max={1}
+						step={0.01}
+						value={edit().sigmoidMidpoint}
+						format={keepTwo}
+						onInput={(value) =>
+							update(
+								{ ...edit(), sigmoidMidpoint: value },
+								'midpoint'
+							)
+						}
+					/>
+					<Slider
+						label="Strength"
+						min={0.05}
+						max={4}
+						step={0.05}
+						value={edit().sigmoidStrength}
+						format={keepTwo}
+						onInput={(value) =>
+							update(
+								{ ...edit(), sigmoidStrength: value },
+								'strength'
+							)
+						}
+					/>
+				</div>
+				<div class="reset-block">
+					<button class="reset" onClick={resetAdjustments}>
+						<Icon name="reset" size={15} />
+						Reset adjustments
+					</button>
+				</div>
+			</aside>
+
+			<section class="variants" aria-label="Variants">
+				<div class="section-title">
+					<h2>
+						Variants <span>{variants().length}</span>
+					</h2>
+					<div class="inline">
+						<div class="settings" ref={settings}>
+							<button
+								class="icon"
+								aria-label="Variant settings"
+								title="Variant settings"
+								aria-expanded={variantMenu()}
+								onClick={() => setVariantMenu((v) => !v)}
+							>
+								<Icon name="sliders" />
+							</button>
+							<Show when={variantMenu()}>
+								<div class="popover">
+									<h3>Variant settings</h3>
+									<Slider
+										label="Preview limit"
+										min={MIN_PREVIEW_LIMIT}
+										max={MAX_PREVIEW_LIMIT}
+										step={1}
+										value={limit()}
+										onInput={(n) =>
+											changeDepthOrLimit(false, n)
+										}
+									/>
+									<Slider
+										label="Permutation depth"
+										min={2}
+										max={sliderDepthMax()}
+										step={1}
+										value={depthUsed()}
+										onInput={(n) =>
+											changeDepthOrLimit(true, n)
+										}
+									/>
+								</div>
+							</Show>
+						</div>
+						<i class="separator" />
+						<button
+							class="icon"
+							title="Previous variant"
+							aria-label="Previous variant"
+							disabled={!source()}
+							onClick={() =>
+								chooseVariant(
+									(activeIndex() + variants().length - 1) %
+										variants().length
+								)
+							}
+						>
+							<Icon name="left" />
+						</button>
+						<button
+							class="icon"
+							title="Next variant"
+							aria-label="Next variant"
+							disabled={!source()}
+							onClick={() =>
+								chooseVariant(
+									(activeIndex() + 1) % variants().length
+								)
+							}
+						>
+							<Icon name="right" />
+						</button>
+					</div>
+				</div>
+				<div
+					class="rail"
+					classList={{
+						left: scrollBounds().left,
+						right: scrollBounds().right,
+					}}
+				>
+					<div class="strip" ref={list} onScroll={measureStrip}>
+						<Index each={variants()}>
+							{(row, i) => (
+								<button
+									class="variant"
+									title={
+										'Variant ' +
+										(i + 1) +
+										'  ·  ' +
+										row().map(rgbToHex).join('  ')
+									}
+									disabled={!source()}
+									aria-label={'Variant ' + (i + 1)}
+									aria-pressed={i === activeIndex()}
+									onClick={() => chooseVariant(i)}
+								>
+									<canvas
+										ref={(el) => {
+											thumbs[i] = el
+										}}
+									/>
+									<Mosaic colors={row()} />
+									<Show when={i === activeIndex()}>
+										<span class="selected">
+											<Icon name="check" size={13} />
+										</span>
+									</Show>
+								</button>
+							)}
+						</Index>
+					</div>
+				</div>
+			</section>
+
+			<Show when={dropping()}>
+				<div class="drop" role="status">
+					<Icon name="open" size={32} />
+					Drop to open photo
+				</div>
+			</Show>
+
+			<dialog
+				ref={dialog}
+				class="export-dialog"
+				aria-label="Export image"
+				onCancel={(e) => {
+					if (progress()) e.preventDefault()
+				}}
+			>
+				<form
+					onSubmit={(e) => {
+						e.preventDefault()
+						void exportImage()
+					}}
+				>
+					<div class="section-title">
+						<h2>Export image</h2>
+						<button
+							type="button"
+							class="icon"
+							aria-label="Close export"
+							disabled={Boolean(progress())}
+							onClick={() => dialog.close()}
+						>
+							<Icon name="close" />
+						</button>
+					</div>
+					<fieldset disabled={Boolean(progress())}>
+						<label class="field">
+							Format
+							<select
+								value={format()}
+								onChange={(e) =>
+									setFormat(
+										e.currentTarget.value as ExportFormat
+									)
+								}
+							>
+								<For
+									each={exportFormats.filter((f) =>
+										capabilityForFormat(caps(), f)
+									)}
+								>
+									{(f) => (
+										<option
+											value={f}
+											selected={format() === f}
+										>
+											{f.toUpperCase()}
+										</option>
+									)}
+								</For>
+							</select>
+						</label>
+						<Show when={format() !== 'png' && format() !== 'tiff'}>
+							<Slider
+								label="Quality"
+								value={quality()}
+								min={0.1}
+								max={1}
+								step={0.01}
+								format={percentage}
+								onInput={setQuality}
+							/>
+						</Show>
+						<label class="field">
+							Long edge (px)
+							<input
+								type="number"
+								min="1"
+								step="1"
+								placeholder="Original"
+								value={longEdge() ?? ''}
+								onInput={(e) =>
+									setLongEdge(
+										e.currentTarget.value
+											? e.currentTarget.valueAsNumber
+											: null
+									)
+								}
+							/>
+						</label>
+						<label class="check">
+							<input
+								type="checkbox"
+								checked={all()}
+								onChange={(e) =>
+									setAll(e.currentTarget.checked)
+								}
+							/>
+							Export all {variants().length} variants
+						</label>
+						<p class="hint">
+							{scaledSource()} ·{' '}
+							{all()
+								? variants().length + ' separate files'
+								: 'Filtered image'}
+						</p>
+					</fieldset>
+					<button
+						type="submit"
+						class="primary"
+						disabled={Boolean(progress())}
+					>
+						<Icon name="download" />
+						{progress() ||
+							(all() ? 'Download variants' : 'Download image')}
+					</button>
+				</form>
+			</dialog>
+		</main>
+	)
 }
