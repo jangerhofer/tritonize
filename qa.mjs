@@ -1,10 +1,12 @@
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { pathToFileURL } from 'node:url'
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 const folder = process.argv[2] || 'standalone'
 const url = pathToFileURL(folder + '/index.html').href
-const b = await chromium.launch({ channel: 'chrome', headless: true })
+const b = process.env.QA_BROWSER === 'webkit'
+  ? await webkit.launch()
+  : await chromium.launch({ channel: 'chrome', headless: true })
 let failed = false
 const checks = []
 const pass = (name, details = '') => {
@@ -41,13 +43,42 @@ try {
         document.querySelector('.variant canvas')?.width === 288 &&
         !document.querySelector('.art')?.classList?.contains('unseen')
     )
+  const checkPreviews = async () => {
+    const previews = await p.locator('.variant canvas').evaluateAll((canvases) =>
+      canvases.map((canvas) => {
+        const rect = canvas.getBoundingClientRect()
+        const strip = canvas.closest('.strip').getBoundingClientRect()
+        return {
+          width: rect.width,
+          height: rect.height,
+          visible: getComputedStyle(canvas).visibility === 'visible' &&
+            rect.left >= strip.left && rect.right <= strip.right &&
+            rect.top >= strip.top && rect.bottom <= strip.bottom,
+        }
+      })
+    )
+    assert.equal(previews.length, 6)
+    for (const { width, height, visible } of previews)
+      assert(visible && width >= 50 && height >= 30,
+        'Collapsed or clipped variant at ' + JSON.stringify(p.viewportSize()) + ': ' +
+        JSON.stringify(previews))
+  }
   await p.goto(url)
   await ready()
   await loaded()
   assert.equal(await p.locator('.filename').textContent(), 'Lenna.png')
   assert.deepEqual(await p.locator('.art img').evaluate((image) => [image.naturalWidth, image.naturalHeight]), [512, 512])
-  assert.equal(await p.locator('.variant').count(), 6)
-  pass('Local standalone opens Lenna with 6 sample variants and WebGL worker')
+  await checkPreviews()
+  const samples = await p.locator('.variant canvas').evaluateAll((canvases) =>
+    canvases.map((canvas) => {
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+      const colors = new Uint32Array(pixels.data.buffer)
+      return Array.from(colors.filter((_, i) => i % 521 === 0))
+    })
+  )
+  assert(samples.every((sample) => new Set(sample).size > 1), 'Blank variant')
+  assert.equal(new Set(samples.map((sample) => sample.join())).size, 6)
+  pass('Local standalone opens Lenna with six visible, distinct variant previews')
   await button('Next variant').click()
   assert.equal(await current(), 'Variant 2')
   await p.keyboard.press('ArrowRight')
@@ -260,16 +291,20 @@ try {
     [844, 390],
     [915, 412],
     [768, 1024],
+    [801, 511],
     [1024, 768],
+    [1060, 740],
     [1280, 720],
     [1440, 900],
     [1920, 1080],
+    [2056, 1236],
   ]
   for (const [width, height] of widths) {
     await p.setViewportSize({ width, height })
     await p.waitForTimeout(60)
     const mobile = width <= 800 || height <= 510
     if (mobile) await button('Variants').click()
+    await checkPreviews()
     await button('Variant settings').click()
     const bounds = await p.evaluate(() => {
       const rect = (el) =>
@@ -311,6 +346,7 @@ try {
     await p.keyboard.press('Escape')
     if (mobile) await button('Palette').click()
     await button('History').click()
+    if (!mobile) await checkPreviews()
     await p.waitForFunction(() => {
       const list = document.querySelector('.history-list')
       const selected = list.querySelector('[aria-current=step]').getBoundingClientRect()
@@ -332,7 +368,7 @@ try {
   }
   if (!failed)
     pass(
-      'History, variant settings and header fit across 14 mobile, tablet and desktop viewports'
+      'History, six previews, variant settings and header fit across ' + widths.length + ' viewports'
     )
   assert.deepEqual(errors, [])
   assert.deepEqual(requests, [])
