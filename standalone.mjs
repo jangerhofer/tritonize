@@ -9,6 +9,7 @@ const cssFile = files.find((file) => /^index-.*\.css$/.test(file))
 const workerFile = files.find((file) => /^entry-.*\.js$/.test(file))
 const css = fs.readFileSync(path.join(dir, cssFile), 'utf8')
 const sample = fs.readFileSync('public/sampleImage.png').toString('base64')
+const icon = fs.readFileSync('public/favicon.svg').toString('base64')
 const worker = fs.readFileSync(path.join(dir, workerFile), 'utf8')
 const raw = fs.readFileSync(path.join(dir, entry), 'utf8')
 const workerURL = 'new URL("/assets/' + workerFile + '",import.meta.url)'
@@ -23,7 +24,8 @@ const js = raw
   .replace('"/sampleImage.png"', () => '"data:image/png;base64,' + sample + '"')
   .replaceAll(/<\/script/gi, '<\\/script')
 const html =
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Tritonize</title><style>' +
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Tritonize</title>' +
+  '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,' + icon + '"><style>' +
   css +
   '</style></head><body><div id="root"></div><script type="module">' +
   js +
