@@ -31,8 +31,10 @@ import {
 import { decodeUnknownSync } from '@/editor/types/schema_tools'
 import { ExportOptionsSchema } from '@/editor/types/schemas'
 import type { NodeId, PipelineNode, RGB } from '@/editor/types/domain'
+import type { EditSession, PhotoFile } from '@/editor/storage/edit_session'
+import { SessionConflict, SessionStore } from '@/editor/storage/session_store'
 import { Logo, Icon } from './design_icons'
-import { HistoryDrawer } from './history_drawer'
+import { HistoryDrawer, type SaveStatus } from './history_drawer'
 import {
 	drawVariant,
 	mapTones,
@@ -372,6 +374,7 @@ interface Source {
 	graph: EditorGraphState
 	url: string
 	name: string
+	file: PhotoFile | null
 	width: number
 	height: number
 	sample: ToneSample
@@ -464,11 +467,13 @@ export const EditorRoot: Component = () => {
 	const orchestrator = new EditorRenderOrchestrator()
 	const saved = loadPersistedSettings()
 	const [source, setSource] = createSignal<Source | null>(null)
-	const [opening, setOpening] = createSignal(false)
+	const [opening, setOpening] = createSignal(true)
+	const [rememberPhoto, setRememberPhoto] = createSignal(true)
+	const [saveStatus, setSaveStatus] = createSignal<SaveStatus>('saving')
 	const [error, setError] = createSignal('')
 	const [dropping, setDropping] = createSignal(false)
 	const firstVisit = !saved?.effectTipSeen
-	const [selectedTab, setSelectedTab] = createSignal(
+	const [selectedTab, setSelectedTab] = createSignal<EditSession['tab']>(
 		firstVisit ? 'Variants' : 'Palette'
 	)
 	const [showTip, setShowTip] = createSignal(firstVisit)
@@ -573,6 +578,9 @@ export const EditorRoot: Component = () => {
 	let dialog!: HTMLDialogElement
 	let settings!: HTMLDivElement
 	let playing = true
+	let store: SessionStore | undefined
+	let saveVersion = 0
+	let loadingPhoto = false
 	let gestureTimer: number | undefined
 	let previewFrame = 0
 	let inFlight = false
@@ -786,15 +794,34 @@ export const EditorRoot: Component = () => {
 		}
 	}
 
-	async function load(blob: Blob, name: string) {
+	async function load(
+		input: File | null,
+		name: string,
+		restored?: EditSession
+	) {
 		if (busy() || !playing) return
 		setOpening(true)
 		setError('')
-		const url = URL.createObjectURL(blob)
-		const id = createAssetId()
-		const image = new Image()
-		image.src = url
+		const id =
+			restored?.history.graph.document.sourceAssetId ?? createAssetId()
+		let url = ''
 		try {
+			// A File or slice can still refer to a path on disk. Read once
+			// so moving the original cannot break this preview or a reload.
+			const file = input
+				? {
+						bytes: await input.arrayBuffer(),
+						type: input.type,
+						lastModified: input.lastModified,
+					}
+				: (restored?.file ?? null)
+			const blob = file
+				? new File([file.bytes], name, file)
+				: await sampleBlob()
+			if (!playing) return
+			url = URL.createObjectURL(blob)
+			const image = new Image()
+			image.src = url
 			// Let both decoders finish before disposing a failed import.
 			// Otherwise disposal can overtake the worker's load response.
 			const [loaded, sampled] = await Promise.allSettled([
@@ -810,29 +837,94 @@ export const EditorRoot: Component = () => {
 			}
 			const width = image.naturalWidth
 			const height = image.naturalHeight
-			const graph = createEditorGraphState({ assetId: id, width, height })
+			const graph =
+				restored?.history.graph ??
+				createEditorGraphState({ assetId: id, width, height })
+			if (
+				width !== graph.document.width ||
+				height !== graph.document.height
+			)
+				throw new Error('The saved image dimensions changed.')
 			const previous = source()
+			const history =
+				restored?.history ?? createEditHistory(graph, edit())
+			// Only replace the last good session once both decoders succeed.
+			// Finish the initial file write before making the photo editable.
+			loadingPhoto = true
+			if (!restored && rememberPhoto() && store)
+				await save({
+					name,
+					file,
+					history,
+					mode: 'original',
+					historyOpen: historyOpen(),
+					tab: selectedTab(),
+				})
+			if (input && !store && !error())
+				setError(
+					'This tab can’t save the photo and history. Export before reloading.'
+				)
+			if (!playing) {
+				URL.revokeObjectURL(url)
+				return
+			}
+			const resumeView =
+				restored && (file !== null || history.steps.size > 1)
 			batch(() => {
 				window.clearTimeout(gestureTimer)
 				setGesture(undefined)
-				setTimeline(createEditHistory(graph, edit()))
-				setMode('original')
+				setTimeline(history)
+				setEdit(currentStep(history).edit)
+				if (restored) {
+					setHistoryOpen(restored.historyOpen)
+					if (resumeView) {
+						setSelectedTab(restored.tab)
+						setShowTip(false)
+					}
+					setSaveStatus('saved')
+				}
+				setMode(resumeView ? restored.mode : 'original')
 				setPeek(false)
 				fitImage()
 				setDrawing(true)
-				setSource({ id, graph, url, name, width, height, sample })
+				setSource({ id, graph, url, name, width, height, sample, file })
 			})
+			if (restored)
+				list.children[activeIndex()]?.scrollIntoView({
+					block: 'nearest',
+					inline: 'nearest',
+				})
 			if (previous) {
 				URL.revokeObjectURL(previous.url)
 				void orchestrator.disposeAsset(previous.id)
 			}
+			// ?empty is a launch option. Reloads after an explicit open should
+			// return to that photo, including in the standalone build.
+			const address = new URL(location.href)
+			if (address.searchParams.has('empty')) {
+				address.searchParams.delete('empty')
+				try {
+					window.history.replaceState(
+						window.history.state,
+						'',
+						address
+					)
+				} catch {
+					// Some browsers restrict URL changes on file:// pages.
+				}
+			}
 		} catch {
-			URL.revokeObjectURL(url)
-			void orchestrator.disposeAsset(id)
+			if (url) {
+				URL.revokeObjectURL(url)
+				void orchestrator.disposeAsset(id)
+			}
 			setError(
-				'This image could not be opened. Try a PNG, JPEG or WebP file.'
+				restored
+					? 'Could not reopen the saved photo. Choose a file or try the sample.'
+					: 'This image could not be opened. Try a PNG, JPEG or WebP file.'
 			)
 		} finally {
+			loadingPhoto = false
 			setOpening(false)
 		}
 	}
@@ -846,15 +938,39 @@ export const EditorRoot: Component = () => {
 		void load(file, file.name)
 	}
 
-	async function openSample() {
+	async function sampleBlob() {
+		const response = await fetch('/sampleImage.png')
+		if (!response.ok) throw new Error('Sample unavailable')
+		return response.blob()
+	}
+
+	async function start() {
+		const empty = new URLSearchParams(location.search).has('empty')
+		let restored: EditSession | null = null
 		try {
-			const response = await fetch('/sampleImage.png')
-			if (!response.ok) throw new Error('Sample unavailable')
-			const blob = await response.blob()
-			if (!source()) await load(blob, 'Lenna.png')
+			store = await SessionStore.open()
+			if (!playing) return store.close()
+			restored = await store.read(empty)
+			if (!store.enabled) {
+				setRememberPhoto(false)
+				setSaveStatus('off')
+			}
 		} catch {
-			setError('Could not open the sample. Drop a photo to start.')
+			if (store) {
+				// Leave a damaged record untouched until the user explicitly
+				// chooses a new photo. Never save the sample over it on startup.
+				setOpening(false)
+				setError(
+					'Could not restore the saved session. Open a photo or try the sample to start again.'
+				)
+				return
+			}
+			setSaveStatus('unavailable')
 		}
+		setOpening(false)
+		if (empty || !playing) return
+		if (restored) await load(null, restored.name, restored)
+		else await load(null, 'Lenna.png')
 	}
 
 	function schedulePreview() {
@@ -971,6 +1087,57 @@ export const EditorRoot: Component = () => {
 			exportAllPermutations: all(),
 		})
 	})
+
+	function save(session: EditSession | null) {
+		if (!store) return
+		const version = ++saveVersion
+		setSaveStatus('saving')
+		return store.write(session).then(
+			() => {
+				if (version === saveVersion)
+					setSaveStatus(session ? 'saved' : 'off')
+			},
+			(reason) => {
+				if (version !== saveVersion) return
+				if (reason instanceof SessionConflict) {
+					store?.close()
+					store = undefined
+					setSaveStatus('conflict')
+					setError(
+						'Another tab changed the saved photo or history. Edits in this tab are no longer saved.'
+					)
+				} else {
+					setSaveStatus('failed')
+					setError(
+						session
+							? 'Could not save this photo and history. Export before reloading.'
+							: 'Could not remove the saved copy from this browser.'
+					)
+				}
+			}
+		)
+	}
+
+	createEffect(() => {
+		const src = source()
+		const history = timeline()
+		if (!src || !history || !store || !rememberPhoto()) return
+		// Track committed steps and view selections, never individual drag frames.
+		const snapshot = {
+			name: src.name,
+			file: src.file,
+			history,
+			mode: mode(),
+			historyOpen: historyOpen(),
+			tab: selectedTab(),
+		}
+		if (!loadingPhoto) void save(snapshot)
+	})
+
+	function toggleSaving(enabled: boolean) {
+		setRememberPhoto(enabled)
+		if (!enabled) void save(null)
+	}
 
 	function measureStrip() {
 		if (!list) return
@@ -1165,21 +1332,27 @@ export const EditorRoot: Component = () => {
 			if (event.code === 'Space' || event.key === '\\') setPeek(false)
 		}
 		const blur = () => setPeek(false)
+		const checkpoint = () => {
+			finishGesture()
+			store?.checkpoint()
+		}
+		const hidden = () => {
+			if (document.hidden) checkpoint()
+		}
 		const dismiss = (event: PointerEvent) => {
 			if (!settings?.contains(event.target as Node)) setVariantMenu(false)
 		}
 		window.addEventListener('keydown', keyDown)
 		window.addEventListener('keyup', keyUp)
 		window.addEventListener('blur', blur)
+		window.addEventListener('pagehide', checkpoint)
+		document.addEventListener('visibilitychange', hidden)
 		window.addEventListener('pointerdown', dismiss)
 		void detectExportCapabilities().then((value) => {
 			setCaps(value)
 			if (!capabilityForFormat(value, format())) setFormat('png')
 		})
-		void orchestrator.init().then(() => {
-			if (!new URLSearchParams(location.search).has('empty'))
-				void openSample()
-		})
+		void orchestrator.init().then(start)
 		onCleanup(() => {
 			playing = false
 			window.clearTimeout(gestureTimer)
@@ -1189,6 +1362,9 @@ export const EditorRoot: Component = () => {
 			window.removeEventListener('keydown', keyDown)
 			window.removeEventListener('keyup', keyUp)
 			window.removeEventListener('blur', blur)
+			window.removeEventListener('pagehide', checkpoint)
+			document.removeEventListener('visibilitychange', hidden)
+			store?.close()
 			window.removeEventListener('pointerdown', dismiss)
 			const src = source()
 			if (src) URL.revokeObjectURL(src.url)
@@ -1365,6 +1541,9 @@ export const EditorRoot: Component = () => {
 					<HistoryDrawer
 						history={state()}
 						sample={source()!.sample}
+						remember={rememberPhoto()}
+						saveStatus={saveStatus()}
+						onRememberChange={toggleSaving}
 						onSelect={history}
 						onClose={() => toggleHistory(false)}
 					/>
@@ -1429,7 +1608,7 @@ export const EditorRoot: Component = () => {
 							<button
 								class="plain"
 								disabled={busy()}
-								onClick={() => void openSample()}
+								onClick={() => void load(null, 'Lenna.png')}
 							>
 								Try a sample
 							</button>
@@ -1535,7 +1714,7 @@ export const EditorRoot: Component = () => {
 			</section>
 
 			<nav class="mobile-tabs" aria-label="Editing tools">
-				<For each={['Palette', 'Tone', 'Variants']}>
+				<For each={['Palette', 'Tone', 'Variants'] as const}>
 					{(tab) => (
 						<button
 							aria-pressed={

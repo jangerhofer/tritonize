@@ -2,7 +2,7 @@
 
 Open the bundled `index.html` in a browser. The single sample is the original 512 × 512 Lenna portrait in `public/sampleImage.png`, a nod to the inspiration for Tritonize. Files stay on the device. Append `?empty` to the URL to start with an empty workspace.
 
-Each photo opens on Original. Select Filtered, choose a variant, or adjust the palette or tone to see the effect. On the first visit, a dismissible tip offers an Apply effect button. The phone layout opens the Variants tab for that visit. The browser remembers the tip and filter settings when local storage is available.
+Each new photo opens on Original. Select Filtered, choose a variant, or adjust the palette or tone to see the effect. On the first visit, a dismissible tip offers an Apply effect button. The phone layout opens the Variants tab for that visit. The browser remembers the tip and filter settings when local storage is available.
 
 The desktop keeps the image, tone controls, palette and six default orderings visible at once. On phones, switch between Palette, Tone and Variants under the image. The histogram uses sampled luminance from the open photo. The default Signal preset puts deep navy in the shadows, warm red in the midtones and cream in the highlights. These prototype defaults use midpoint 0.46 and strength 1.15. The settings have a separate browser storage key.
 
@@ -18,9 +18,15 @@ The desktop keeps the image, tone controls, palette and six default orderings vi
 - Command/Ctrl + Z undoes an edit. Add Shift to redo along the last selected branch.
 - Export downloads the filtered image. The batch option downloads each displayed variant separately. The browser may ask to allow multiple downloads.
 
-## Rendering
+## Resuming a photo
 
-History lives in memory for the current photo. A completed slider drag counts as one edit. View controls and export options do not create entries. Opening another photo successfully or reloading the page starts a new history with the current settings. A failed import leaves the tree intact.
+By default, the editor keeps one session in this browser on this device. Reloading restores the original file, filename, selected step, branches and redo path. The editor also restores the open drawer and the selected view for an edited photo. A completed slider drag counts as one edit. View controls and export options do not create entries.
+
+The original bytes are copied into IndexedDB once. Moving or changing the disk file has no effect on that copy. The sample is reopened from the bundle. A successful new import replaces the saved photo and begins a fresh history. A failed import leaves the previous session intact. Opening with `?empty` skips restoration until you choose a photo or the sample.
+
+Turn off **History → Save in this browser** to remove the saved copy and history. The current tab stays editable. Turning saving back on saves the open photo and its full history. If another tab has changed the saved session, the older tab warns before its edits can overwrite it. Export any images you want to keep. Private browsing, storage limits or clearing site data can prevent recovery.
+
+## Rendering
 
 The preview uses the existing WebGL2 worker with a Canvas 2D fallback. The editor publishes an image only after loading succeeds, releases the previous image, and keeps at most one main request in flight. A new input replaces the pending request. A fixed workspace avoids resizing the canvas on every frame as controls appear.
 

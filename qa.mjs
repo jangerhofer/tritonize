@@ -96,8 +96,11 @@ try {
     await p.waitForFunction(() => {
       const hint = document.querySelector('.effect-tip').getBoundingClientRect()
       const image = document.querySelector('.art').getBoundingClientRect()
+      const bounds = document.querySelector('.bounds')
       const tabs = document.querySelector('.mobile-tabs').getBoundingClientRect()
-      return hint.width > 0 && hint.left >= 0 && hint.right <= innerWidth &&
+      // Wait for the stage ResizeObserver before comparing Original and Filtered.
+      return image.width === Math.min(bounds.clientWidth, bounds.clientHeight) &&
+        hint.width > 0 && hint.left >= 0 && hint.right <= innerWidth &&
         hint.bottom <= image.top && (!tabs.width || hint.right <= tabs.left || hint.bottom <= tabs.top)
     })
     await checkPreviews()
@@ -211,6 +214,17 @@ try {
   const steps = p.locator('.history-step')
   const step = (index) => p.locator('[data-step="' + index + '"]')
   const activeStep = () => p.locator('.history-step[aria-current=step]').getAttribute('data-step')
+  const saving = p.getByRole('switch', { name: 'Save photo and history in this browser' })
+  const saved = () => p.getByText('Photo and history saved', { exact: true }).waitFor()
+  const sourceBytes = () => p.locator('.art img').evaluate(async (image) => {
+    const blob = await (await fetch(image.src)).blob()
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = reject
+      reader.readAsDataURL(blob)
+    })
+  })
   const previousCount = await steps.count()
   assert(previousCount > 2)
   await p
@@ -250,6 +264,25 @@ try {
   await assertOriginal()
   assert.equal(await steps.count(), 1)
   assert.equal(await button('Undo').isDisabled(), true)
+  const jpeg = await sourceBytes()
+  await button('Reverse colors').click()
+  const reversed = await hex()
+  await saved()
+  await p.reload()
+  await loaded()
+  assert.equal(await p.locator('.filename').textContent(), 'gradient.jpg')
+  assert((await sourceBytes()) === jpeg, 'Restored photo must retain its original JPEG bytes')
+  assert.equal(await activeStep(), '1')
+  assert.equal(await hex(), reversed)
+  await isPressed('Filtered')
+  await button('Undo').click()
+  await button('Original').click()
+  await p.reload()
+  await loaded()
+  await assertOriginal()
+  assert.equal(await activeStep(), '0')
+  assert.equal(await button('Redo').isEnabled(), true)
+  pass('Reload keeps the original 12 MP JPEG, filename, adjustments, view and redo path')
   await button('Close history').click()
   const sample = [...fs.readFileSync('public/sampleImage.png')]
   await p.evaluate((bytes) => {
@@ -313,17 +346,25 @@ try {
   assert.equal(await midpoint.inputValue(), editedMidpoint)
   assert.equal(await current(), 'Variant 4')
   await step(2).click()
+  await p.reload()
+  await loaded()
+  assert.equal(await activeStep(), '2')
+  assert.equal(await steps.count(), 8)
+  assert.match(await p.locator('.history-top').innerText(), /3 branches/)
   await p.keyboard.press('Meta+Shift+z')
   assert.equal(await activeStep(), '3')
   await button('Redo').click()
   assert.equal(await activeStep(), '4')
+  assert.equal(await current(), 'Variant 4')
+  assert.equal(await hex(), variantHex)
+  assert.equal(await midpoint.inputValue(), editedMidpoint)
   await button('Go to latest edit').click()
   assert.equal(await activeStep(), '7')
   await step(7).press('ArrowUp')
   assert.equal(await activeStep(), '6')
   await p.keyboard.press('Escape')
   assert.equal(await steps.count(), 0)
-  pass('History groups a paused drag, restores nested branches, and follows the chosen redo path')
+  pass('History groups a paused drag and restores nested branches and the chosen redo path after reload')
   const widths = [
     [320, 568],
     [320, 590],
@@ -395,9 +436,11 @@ try {
       const list = document.querySelector('.history-list')
       const selected = list.querySelector('[aria-current=step]').getBoundingClientRect()
       const frame = list.getBoundingClientRect()
+      const toggle = document.querySelector('.history-save input').getBoundingClientRect()
       return selected.height > 0 && frame.top <= selected.top + 1 &&
         frame.bottom >= selected.bottom - 1 && list.scrollWidth <= list.clientWidth &&
-        frame.left >= -1 && frame.right <= innerWidth + 1
+        frame.left >= -1 && frame.right <= innerWidth + 1 && toggle.width >= 32 &&
+        toggle.top >= frame.bottom && toggle.right <= innerWidth && toggle.bottom <= innerHeight
     })
     await step(5).click()
     assert.equal(await activeStep(), '5')
@@ -414,6 +457,30 @@ try {
     pass(
       'History, six previews, variant settings and header fit across ' + widths.length + ' viewports'
     )
+  await button('History').click()
+  await saved()
+  assert.equal(await saving.isChecked(), true)
+  await saving.click()
+  assert.equal(await steps.count(), 8, 'Turning off saving keeps the current tab intact')
+  await p.reload()
+  await loaded()
+  await button('History').click()
+  assert.equal(await saving.isChecked(), false)
+  assert.equal(await steps.count(), 1)
+  await button('Reverse colors').click()
+  await saving.click()
+  await saved()
+  await p.reload()
+  await loaded()
+  assert.equal(await activeStep(), '1')
+  pass('Turning off saving forgets the session, re-enabling it saves in-memory edits')
+  // Simulate reloading during the slider debounce, with no change or pointerup.
+  await setRange(midpoint, 0.63)
+  await p.reload()
+  await loaded()
+  assert.equal(await activeStep(), '2')
+  assert.equal(await midpoint.inputValue(), '0.63')
+  pass('An immediate reload commits an unfinished slider gesture once')
   assert.deepEqual(errors, [])
   assert.deepEqual(requests, [])
   pass('No page errors or external network requests')

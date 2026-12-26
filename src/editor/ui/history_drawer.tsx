@@ -20,6 +20,16 @@ import './history_drawer.css'
 
 const number = (n: number) => String(n).padStart(2, '0')
 
+const saveMessages = {
+	saving: 'Saving…',
+	saved: 'Photo and history saved',
+	off: 'This tab only',
+	failed: 'Storage update failed',
+	unavailable: 'Storage unavailable',
+	conflict: 'Newer session in another tab',
+} as const
+export type SaveStatus = keyof typeof saveMessages
+
 // History thumbnails share a smaller copy of the variant luminance sample.
 // No worker jobs or image encodes are needed when opening the drawer.
 function thumbnailSample(sample: ToneSample): ToneSample {
@@ -65,6 +75,9 @@ const Connector: Component<{ row: HistoryRow; indent: number }> = (props) => {
 export const HistoryDrawer: Component<{
 	history: EditHistory
 	sample: ToneSample
+	remember: boolean
+	saveStatus: SaveStatus
+	onRememberChange: (enabled: boolean) => void
 	onSelect: (id: NodeId) => void
 	onClose: () => void
 }> = (props) => {
@@ -246,6 +259,35 @@ export const HistoryDrawer: Component<{
 						: 'Your edits will appear here.'}
 				</p>
 			</Show>
+			<label
+				class="history-save"
+				title="Turning this off removes the saved photo and history. You can keep editing in this tab."
+			>
+				<span>
+					Save in this browser
+					<small id="history-save-status" role="status">
+						{saveMessages[props.saveStatus]}
+					</small>
+				</span>
+				<input
+					type="checkbox"
+					role="switch"
+					aria-label="Save photo and history in this browser"
+					aria-describedby="history-save-status"
+					checked={
+						props.remember &&
+						props.saveStatus !== 'unavailable' &&
+						props.saveStatus !== 'conflict'
+					}
+					disabled={
+						props.saveStatus === 'unavailable' ||
+						props.saveStatus === 'conflict'
+					}
+					onChange={(event) =>
+						props.onRememberChange(event.currentTarget.checked)
+					}
+				/>
+			</label>
 		</aside>
 	)
 }

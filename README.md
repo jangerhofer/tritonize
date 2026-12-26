@@ -9,7 +9,7 @@ A type-safe, local-first photo editor rebuilt around a worker-driven render engi
 - Typed command/history system (`applyOperation`, `undo`, `redo`, `checkout`, `resetToRoot`).
 - Worker render pipeline with WebGL2-first Tritonizer backend and Canvas2D fallback.
 - Runtime boundary validation via `Schema` from `effect`.
-- IndexedDB persistence with schema-versioned migration helpers.
+- Automatic recovery of the last photo, selected edit, branches, and undo/redo path in the same browser.
 - Export pipeline with capability detection and sequential export queue.
 
 ## Architecture
@@ -62,6 +62,7 @@ Config lives in `wrangler.toml`, with static assets served from `dist/` and a Wo
 
 ## Notes
 
-- The editor saves settings in browser local storage. History stays in memory for the current image until another image opens successfully or the page reloads.
+- By default the editor saves one working session in IndexedDB, including a local copy of the original file. Opening a different photo starts a new history and replaces that copy. Files are never uploaded. The editor stores filter and export preferences separately in local storage.
+- Turn off **History → Save in this browser** to remove the saved photo and history while keeping the current tab open. Browser storage can be cleared or unavailable. Export images you want to keep.
 - See [the controls and standalone build instructions](DESIGN.md) for keyboard navigation and browser tests.
 - AVIF/TIFF export support is capability-based and browser-dependent.
