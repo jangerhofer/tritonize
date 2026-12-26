@@ -1,4 +1,5 @@
-import type { NodeId, RGB } from '@/editor/types/domain'
+import type { NodeId, RGB, TritonizerParams } from '@/editor/types/domain'
+import { masksMatch } from './tone_mask'
 import {
 	applyOperation,
 	checkout,
@@ -10,11 +11,8 @@ import {
 
 // Each step is a complete filter configuration. Replaying every ancestor
 // would apply the filter repeatedly to an already quantized image.
-export interface Edit {
-	readonly colors: readonly RGB[]
+export interface Edit extends TritonizerParams {
 	readonly basis: readonly RGB[]
-	readonly sigmoidMidpoint: number
-	readonly sigmoidStrength: number
 	readonly limit: number
 	readonly depth: number
 }
@@ -52,9 +50,22 @@ export function sameEdit(a: Edit, b: Edit): boolean {
 			a.sigmoidStrength === b.sigmoidStrength &&
 			a.limit === b.limit &&
 			a.depth === b.depth &&
+			masksMatch(a.mask, b.mask) &&
 			palettesMatch(a.colors, b.colors) &&
 			palettesMatch(a.basis, b.basis))
 	)
+}
+
+export function withoutMask({ mask: _mask, ...edit }: Edit): Edit {
+	return edit
+}
+
+export function renderParams(
+	edit: Edit,
+	colors = edit.colors
+): TritonizerParams {
+	const { sigmoidMidpoint, sigmoidStrength, mask } = edit
+	return { colors, sigmoidMidpoint, sigmoidStrength, ...(mask && { mask }) }
 }
 
 export function createEditHistory(
@@ -85,10 +96,9 @@ export function recordEdit(
 ): EditHistory {
 	const parent = currentStep(history)
 	if (sameEdit(edit, parent.edit)) return history
-	const { colors, sigmoidMidpoint, sigmoidStrength } = edit
 	const graph = applyOperation(history.graph, {
 		type: 'tritonizer',
-		params: { colors, sigmoidMidpoint, sigmoidStrength },
+		params: renderParams(edit),
 	})
 	const id = graph.document.headNodeId
 	const step = {

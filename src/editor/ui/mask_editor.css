@@ -1,0 +1,348 @@
+/* Mask editing uses the existing inspector. The photo never shifts when
+   entering the tool or switching between gradient and brush. */
+.mask-open,
+.mask-done,
+.mask-plain {
+	font-size: 12px;
+	height: 29px;
+	gap: 5px;
+	padding: 0 9px;
+}
+.mask-open {
+	color: #e4e4e9;
+	border: 1px solid #45454b;
+	margin-right: 5px;
+}
+.mask-open svg {
+	color: #ff947c;
+}
+.mask-done {
+	background: #ff74571c;
+	color: #ff9983;
+	padding: 0 11px;
+}
+.mask-toggle {
+	position: relative;
+}
+.mask-toggle[aria-label='Enable mask']::after {
+	content: '';
+	position: absolute;
+	width: 19px;
+	height: 1.5px;
+	border-radius: 1px;
+	box-shadow: 0 -1.5px var(--surface);
+	background: currentColor;
+	transform: rotate(45deg);
+}
+.inspector.editing-mask > :not(.mask-panel) {
+	display: none;
+}
+.inspector .mask-panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 100%;
+	--mask-space: 20px;
+}
+.mask-panel .section-title {
+	margin-bottom: var(--mask-space);
+}
+.mask-tools,
+.mask-modes {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	border-radius: 9px;
+	padding: 3px;
+	background: #151517;
+	box-shadow:
+		inset 0 1px 4px #0003,
+		0 1px #ffffff0a;
+}
+.mask-tools button,
+.mask-modes button {
+	flex: 1;
+	height: 32px;
+	color: #bdbdc6;
+	font-size: 12px;
+}
+.mask-tools button[aria-pressed='true'],
+.mask-modes button[aria-pressed='true'] {
+	background: #3a3a40;
+	color: #fff;
+	box-shadow:
+		0 1px 3px #0005,
+		inset 0 1px #ffffff13;
+}
+.mask-tools [aria-pressed='true'] svg,
+.mask-modes [aria-pressed='true'] svg {
+	color: #ff9984;
+}
+.mask-tools .mask-pan {
+	flex: 0 0 36px;
+}
+.mask-overlay-row {
+	display: flex;
+	align-items: center;
+	margin: 10px -6px 6px 0;
+}
+.mask-overlay-row .check {
+	margin-right: auto;
+	min-height: 32px;
+	font-size: 12.5px;
+	color: #dedee2;
+}
+.mask-plain {
+	color: #c6c6ce;
+}
+.mask-instruction,
+.mask-paused p {
+	color: #b6b6bf;
+	font-size: 12px;
+	line-height: 1.5;
+	min-height: 3em;
+	margin-bottom: var(--mask-space);
+}
+.mask-filter,
+.mask-modes {
+	margin-bottom: var(--mask-space);
+}
+.mask-adjust {
+	padding: var(--mask-space) 0;
+	margin-top: calc(var(--mask-space) * 1.25);
+	border-top: 1px solid var(--line);
+}
+.mask-adjust h3 {
+	font-size: 13px;
+	color: #efeff3;
+	margin-bottom: var(--mask-space);
+}
+.mask-remove {
+	margin-top: auto;
+	flex: none;
+}
+.mask-remove:not(:disabled):hover {
+	color: #ffad9e;
+}
+.mask-paused {
+	margin-bottom: 20px;
+}
+.check.brush-only {
+	margin-top: 10px;
+	min-height: 26px;
+	font-size: 12.5px;
+	color: #dedee2;
+}
+.pixel-slider .pixel-number {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 6px;
+	border: 1px solid #404047;
+	border-radius: 5px;
+	background: #2c2c30;
+	color: #a9a9b4;
+	font: 11.5px var(--mono);
+}
+.pixel-number:focus-within {
+	border-color: var(--accent);
+}
+.pixel-slider .pixel-number input {
+	appearance: textfield;
+	cursor: text;
+	text-align: right;
+	color: #efeff3;
+	font: inherit;
+	width: 4.5ch;
+	height: 22px;
+	border: 0;
+	outline: 0;
+	background: transparent;
+}
+.pixel-number input::-webkit-inner-spin-button,
+.pixel-number input::-webkit-outer-spin-button {
+	appearance: none;
+	margin: 0;
+}
+.art.pixel-zoom canvas {
+	image-rendering: pixelated;
+}
+
+.mask-layer {
+	position: absolute;
+	inset: 0;
+	cursor: crosshair;
+	touch-action: none;
+	-webkit-touch-callout: none;
+}
+.mask-layer[data-tool='pan'] {
+	pointer-events: none;
+}
+.mask-layer[data-tool='brush']:has(.mask-cursor) {
+	cursor: none;
+}
+.mask-guides,
+.mask-overlay,
+.mask-cursor {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+.mask-overlay {
+	opacity: 0.46;
+}
+.mask-handle {
+	position: absolute;
+	transform: translate(-50%, -50%) scale(var(--mask-scale));
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+	touch-action: none;
+	cursor: grab;
+}
+.mask-handle:active {
+	cursor: grabbing;
+}
+.mask-handle span {
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: var(--accent);
+	border: 2px solid white;
+	box-shadow:
+		0 0 0 1.5px #121215c9,
+		0 1px 4px #000b;
+	pointer-events: none;
+}
+.mask-handle[data-handle='end'] span {
+	background: #19191d;
+}
+.mask-handle[data-handle='center'] span {
+	position: relative;
+	width: 22px;
+	height: 22px;
+	background: #222227;
+	border-radius: 7px;
+	border-width: 1.5px;
+}
+.mask-handle[data-handle='center'] span::after {
+	content: '';
+	position: absolute;
+	inset: 6px 4px;
+	border-block: 1.5px solid white;
+}
+.mask-handle:is(:hover, :focus-visible) span {
+	box-shadow:
+		0 0 0 1.5px #121215c9,
+		0 0 0 5px #ffffff4c;
+}
+.mask-cursor {
+	right: auto;
+	bottom: auto;
+	transform: translate(-50%, -50%) scale(var(--mask-scale));
+	border: 1px solid #fff;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px #000b;
+}
+.mask-cursor span {
+	position: absolute;
+	border: 1px dashed #ffffffbd;
+	filter: drop-shadow(0 0 1px #0008);
+	border-radius: 50%;
+}
+.fine-cursor span {
+	display: none;
+}
+.fine-cursor::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	transform: translate(-50%, -50%);
+	width: 32px;
+	height: 32px;
+	--tick: linear-gradient(white, white);
+	background:
+		var(--tick) top center/1px 6px,
+		var(--tick) bottom center/1px 6px,
+		var(--tick) left center/6px 1px,
+		var(--tick) right center/6px 1px;
+	background-repeat: no-repeat;
+	filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+}
+
+@media (max-height: 815px) {
+	.inspector .mask-panel {
+		--mask-space: 14px;
+	}
+}
+@media (max-width: 800px), (max-height: 510px) and (orientation: landscape) {
+	.inspector .mask-panel {
+		--mask-space: 10px;
+	}
+	.mask-open,
+	.mask-done,
+	.mask-plain {
+		height: 33px;
+	}
+	.mask-panel .section-title {
+		height: 34px;
+		margin-bottom: 6px;
+	}
+	.mask-tools button,
+	.mask-modes button {
+		height: 34px;
+	}
+	.mask-tools .mask-pan {
+		flex-basis: 38px;
+	}
+	.mask-overlay-row {
+		margin-top: 3px;
+		margin-bottom: 2px;
+	}
+	.mask-instruction {
+		min-height: 0;
+	}
+	.mask-adjust {
+		margin-top: 8px;
+	}
+	.mask-adjust h3 {
+		display: none;
+	}
+	.mask-sliders {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 18px;
+	}
+	.mask-sliders .slider + .slider {
+		margin-top: 0;
+	}
+	.mask-brush .mask-sliders {
+		grid-template-columns: minmax(128px, 1.3fr) minmax(98px, 1fr);
+		gap: 12px;
+	}
+	.check.brush-only {
+		margin-top: 3px;
+	}
+	.pixel-slider .pixel-number input {
+		width: 4ch;
+	}
+	.mask-handle {
+		width: 40px;
+		height: 40px;
+	}
+	.mask-handle span {
+		width: 18px;
+		height: 18px;
+	}
+}
+@media (max-height: 510px) and (orientation: landscape) {
+	.mask-sliders {
+		gap: 13px;
+	}
+	.mask-sliders .slider {
+		font-size: 11.5px;
+	}
+	.mask-tools button {
+		gap: 4px;
+	}
+}

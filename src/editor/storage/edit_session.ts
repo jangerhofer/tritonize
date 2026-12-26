@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 import type { EditHistory, EditStep } from '@/editor/domain/edit_history'
+import { masksMatch } from '@/editor/domain/tone_mask'
 import type { NodeId, PipelineNode } from '@/editor/types/domain'
 import { decodeUnknownSync } from '@/editor/types/schema_tools'
 import {
@@ -7,6 +8,7 @@ import {
 	NodeIdSchema,
 	PipelineNodeSchema,
 	RGBSchema,
+	ToneMaskSchema,
 } from '@/editor/types/schemas'
 
 // IndexedDB preserves Maps, including insertion order. The nodes index does
@@ -20,10 +22,14 @@ const edit = Schema.Struct({
 	basis: palette,
 	sigmoidMidpoint: Schema.Number.pipe(Schema.between(0, 1)),
 	sigmoidStrength: Schema.Number.pipe(Schema.between(0.05, 4)),
+	mask: Schema.optionalWith(ToneMaskSchema, { exact: true }),
 	limit: Schema.Int.pipe(Schema.between(2, 24)),
 	depth: Schema.Int.pipe(Schema.between(2, 6)),
 })
 const storedStep = Schema.Struct({
+	inheritedStrokes: Schema.optionalWith(Schema.Int.pipe(Schema.positive()), {
+		exact: true,
+	}),
 	node: PipelineNodeSchema,
 	step: Schema.Struct({
 		id: NodeIdSchema,
@@ -91,6 +97,33 @@ export function sessionHeader(session: EditSession, revision: string) {
 	}
 }
 
+// In memory, immutable stroke lists share the parent's paths. Store only the
+// suffix on disk too, so a 100-stroke edit doesn't save 5,050 strokes.
+export function sessionRecord(history: EditHistory, step: EditStep) {
+	const node = history.graph.nodes.get(step.id)!
+	const parent = step.parentId && history.steps.get(step.parentId)?.edit.mask
+	const mask = step.edit.mask
+	if (
+		!mask ||
+		!parent ||
+		!parent.strokes.length ||
+		node.op.type !== 'tritonizer' ||
+		parent.strokes.length > mask.strokes.length ||
+		!parent.strokes.every((stroke, i) => stroke === mask.strokes[i])
+	)
+		return { step, node }
+	const inheritedStrokes = parent.strokes.length
+	const suffix = { ...mask, strokes: mask.strokes.slice(inheritedStrokes) }
+	return {
+		inheritedStrokes,
+		step: { ...step, edit: { ...step.edit, mask: suffix } },
+		node: {
+			...node,
+			op: { ...node.op, params: { ...node.op.params, mask: suffix } },
+		},
+	}
+}
+
 export function restoreSession(
 	raw: unknown,
 	records: readonly unknown[],
@@ -123,7 +156,7 @@ export function restoreSession(
 		decodeUnknownSync(storedStep, record)
 	)
 	ordered.sort((a, b) => a.step.index - b.step.index)
-	for (const { node, step } of ordered) {
+	for (const { node, step, inheritedStrokes } of ordered) {
 		// Parents must already exist. This also rules out cycles before any
 		// graph traversal, including cycles in the preferred redo path.
 		if (
@@ -138,8 +171,32 @@ export function restoreSession(
 				: !steps.has(step.parentId))
 		)
 			throw new Error('Invalid history step')
-		nodes.set(node.id, node)
-		steps.set(step.id, step)
+		if (inheritedStrokes) {
+			const prev = step.parentId && steps.get(step.parentId)?.edit.mask
+			if (
+				!prev ||
+				prev.strokes.length !== inheritedStrokes ||
+				!step.edit.mask ||
+				node.op.type !== 'tritonizer' ||
+				!masksMatch(step.edit.mask, node.op.params.mask)
+			)
+				throw new Error('Invalid brush history')
+			const added = step.edit.mask.strokes
+			const mask = {
+				...step.edit.mask,
+				strokes: added.length
+					? [...prev.strokes, ...added]
+					: prev.strokes,
+			}
+			nodes.set(node.id, {
+				...node,
+				op: { ...node.op, params: { ...node.op.params, mask } },
+			})
+			steps.set(step.id, { ...step, edit: { ...step.edit, mask } })
+		} else {
+			nodes.set(node.id, node)
+			steps.set(step.id, step)
+		}
 	}
 	let head = document.headNodeId
 	if (!steps.has(head)) throw new Error('Missing selected edit')

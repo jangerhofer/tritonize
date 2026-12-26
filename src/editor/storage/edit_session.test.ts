@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { createEditorGraphState } from '@/editor/domain/history'
 import { createAssetId } from '@/editor/domain/ids'
+import { createToneMask } from '@/editor/domain/tone_mask'
 import {
 	createEditHistory,
 	currentStep,
 	historyRows,
 	navigateHistory,
 	recordEdit,
+	withoutMask,
+	renderParams,
 	type Edit,
 } from '@/editor/domain/edit_history'
-import { restoreSession, sessionHeader, type EditSession } from './edit_session'
+import {
+	restoreSession,
+	sessionHeader,
+	sessionRecord,
+	type EditSession,
+} from './edit_session'
 
 function fixture() {
 	const basis = [
@@ -76,6 +84,168 @@ function fixture() {
 }
 
 describe('saved editing session', () => {
+	it('stores each brush path once, retaining the correct parent on alternate branches', () => {
+		const { session, asset } = fixture()
+		const start = currentStep(session.history).edit
+		const mask = createToneMask(0.5)
+		const a = {
+			mode: 'protect',
+			size: 15,
+			softness: 35,
+			points: [
+				[0.2, 0.2],
+				[0.3, 0.4],
+			],
+		} as const
+		const b = { ...a, mode: 'add' } as const
+		const painted = recordEdit(
+			session.history,
+			{ ...start, mask: { ...mask, strokes: [a] } },
+			'Protect',
+			''
+		)
+		const more = recordEdit(
+			painted,
+			{ ...start, mask: { ...mask, strokes: [a, b] } },
+			'Add',
+			''
+		)
+		const moved = recordEdit(
+			more,
+			{ ...start, mask: { ...mask, strokes: [a, b], exposure: -8 } },
+			'Exposure',
+			''
+		)
+		const fork = recordEdit(
+			navigateHistory(moved, currentStep(painted).id),
+			{ ...start, mask: { ...mask, strokes: [a, a] } },
+			'Protect',
+			''
+		)
+		const cleared = recordEdit(fork, { ...start, mask }, 'Clear', '')
+		const records = Array.from(cleared.steps.values(), (step) =>
+			sessionRecord(cleared, step)
+		)
+		expect(
+			records.slice(-5).map((r) => r.step.edit.mask?.strokes.length)
+		).toEqual([1, 1, 0, 1, 0])
+		const header = sessionHeader({ ...session, history: cleared }, 'r3')
+		const restored = restoreSession(
+			header,
+			JSON.parse(JSON.stringify(records)),
+			asset
+		)
+		expect(restored.history).toEqual(cleared)
+		const first = restored.history.steps.get(currentStep(painted).id)!.edit
+			.mask!.strokes[0]
+		expect(
+			restored.history.steps.get(currentStep(fork).id)!.edit.mask!
+				.strokes[0]
+		).toBe(first)
+		const invalid = records.map((r) =>
+			r.step.id === currentStep(fork).id
+				? { ...r, inheritedStrokes: 2 }
+				: r
+		)
+		expect(() => restoreSession(header, invalid, asset)).toThrow(
+			'Invalid brush history'
+		)
+	})
+
+	it('keeps the mask on its own branch through save, reload, undo and removal', () => {
+		const { session, asset } = fixture()
+		const start = currentStep(session.history).edit
+		const selection = createToneMask(start.sigmoidMidpoint)
+		const gradient = recordEdit(
+			session.history,
+			{ ...start, mask: selection },
+			'Added mask',
+			''
+		)
+		const mask = {
+			...selection,
+			strokes: [
+				{
+					mode: 'protect',
+					size: 12,
+					softness: 55,
+					points: [
+						[0.2, 0.3],
+						[0.4, 0.55],
+					],
+				},
+			],
+		} as const
+		const brushed = recordEdit(
+			gradient,
+			{ ...start, mask },
+			'Protected area',
+			''
+		)
+		const step = currentStep(brushed)
+		expect(
+			recordEdit(brushed, structuredClone(step.edit), 'Duplicate', '')
+		).toBe(brushed)
+		const fork = recordEdit(
+			navigateHistory(brushed, 'undo'),
+			{ ...start, mask: { ...selection, enabled: false } },
+			'Disabled mask',
+			''
+		)
+		const header = sessionHeader({ ...session, history: fork }, 'r3')
+		const records = Array.from(fork.steps.values(), (step) => ({
+			step,
+			node: fork.graph.nodes.get(step.id),
+		}))
+		const reopened = restoreSession(header, structuredClone(records), asset)
+		expect(currentStep(reopened.history).edit.mask?.enabled).toBe(false)
+		const selected = navigateHistory(reopened.history, step.id)
+		expect(currentStep(selected).edit.mask).toEqual(mask)
+		expect(selected.graph.nodes.get(step.id)?.op).toEqual({
+			type: 'tritonizer',
+			params: renderParams(step.edit),
+		})
+		expect(
+			renderParams(step.edit, [...start.colors].reverse()).mask
+		).toEqual(mask)
+		expect(
+			currentStep(navigateHistory(selected, 'undo')).edit.mask
+		).toEqual(selection)
+		expect(withoutMask(currentStep(selected).edit)).toEqual(start)
+	})
+
+	it('rejects invalid mask geometry, brush parameters and paths in stored edits', () => {
+		const { header, records, asset } = fixture()
+		const { node, step } = records[1]!
+		const mask = createToneMask(0.5)
+		const stroke = { mode: 'add', size: 12, softness: 31, points: [[0, 1]] }
+		for (const invalid of [
+			{ end: mask.start },
+			{ end: [0, 1.01] },
+			{ exposure: -150 },
+			{ detail: NaN },
+			{ strokes: [{ ...stroke, size: 0 }] },
+			{ strokes: [{ ...stroke, points: [] }] },
+			{ strokes: [{ ...stroke, points: [[0, Infinity]] }] },
+			{ strokes: [{ ...stroke, mode: 'bogus' }] },
+		]) {
+			const bad = {
+				node,
+				step: {
+					...step,
+					edit: { ...step.edit, mask: { ...mask, ...invalid } },
+				},
+			}
+			expect(() =>
+				restoreSession(
+					header,
+					[records[0], bad, ...records.slice(2)],
+					asset
+				)
+			).toThrow()
+		}
+	})
+
 	it('rebuilds chronological order, the selected branch and redo path from unsorted nodes', () => {
 		const { session, header, records, asset } = fixture()
 		const restored = restoreSession(header, [...records].reverse(), asset)

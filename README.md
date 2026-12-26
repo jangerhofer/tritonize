@@ -5,11 +5,12 @@ A type-safe, local-first photo editor rebuilt around a worker-driven render engi
 ## What is implemented
 
 - Responsive SolidJS workspace with a photo preview, palette and tone controls, and a filmstrip of variants.
+- Press M or choose **Tone → Add mask** to adjust exposure and detail in part of a photo. Shape the transition with a feathered gradient and refine it with the Protect and Add brushes.
 - Branching history with thumbnails, undo and redo. Press H or select History to restore a step. Editing from an earlier step preserves its other branches.
 - Typed command/history system (`applyOperation`, `undo`, `redo`, `checkout`, `resetToRoot`).
 - Worker render pipeline with WebGL2-first Tritonizer backend and Canvas2D fallback.
 - Runtime boundary validation via `Schema` from `effect`.
-- Automatic recovery of the last photo, selected edit, branches, and undo/redo path in the same browser.
+- **Recent photos** keeps a separate original, mask, selected edit, branches and undo/redo path for each photo. Reloading returns to the last one.
 - Export pipeline with capability detection and sequential export queue.
 
 ## Architecture
@@ -62,7 +63,7 @@ Config lives in `wrangler.toml`, with static assets served from `dist/` and a Wo
 
 ## Notes
 
-- By default the editor saves one working session in IndexedDB, including a local copy of the original file. Opening a different photo starts a new history and replaces that copy. Files are never uploaded. The editor stores filter and export preferences separately in local storage.
-- Turn off **History → Save in this browser** to remove the saved photo and history while keeping the current tab open. Browser storage can be cleared or unavailable. Export images you want to keep.
+- The editor keeps originals and histories locally in IndexedDB. Reopening identical bytes resumes a photo even if you renamed it. Changing the bytes starts a separate history. Files are never uploaded. Filter and export preferences use local storage.
+- Use **Recent** beside **Open** to switch photos or remove one saved copy. **History → Save in this browser** turns off automatic saving and removes only the open photo from this browser. The current tab stays editable. Clearing site data or reaching the browser’s storage limit can prevent recovery. Export images you want to keep.
 - See [the controls and standalone build instructions](DESIGN.md) for keyboard navigation and browser tests.
 - AVIF/TIFF export support is capability-based and browser-dependent.

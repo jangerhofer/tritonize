@@ -17,10 +17,13 @@ import {
 	navigateHistory,
 	palettesMatch,
 	recordEdit,
+	renderParams,
 	sameEdit,
+	withoutMask,
 	type Edit,
 	type EditHistory,
 } from '@/editor/domain/edit_history'
+import { createToneMask } from '@/editor/domain/tone_mask'
 import { createAssetId, createNodeId } from '@/editor/domain/ids'
 import { EditorRenderOrchestrator } from '@/editor/engine'
 import {
@@ -30,11 +33,17 @@ import {
 } from '@/editor/export'
 import { decodeUnknownSync } from '@/editor/types/schema_tools'
 import { ExportOptionsSchema } from '@/editor/types/schemas'
-import type { NodeId, PipelineNode, RGB } from '@/editor/types/domain'
+import type { NodeId, PipelineNode, RGB, ToneMask } from '@/editor/types/domain'
 import type { EditSession, PhotoFile } from '@/editor/storage/edit_session'
-import { SessionConflict, SessionStore } from '@/editor/storage/session_store'
+import {
+	photoKey,
+	SessionConflict,
+	SessionStore,
+	type RecentPhoto,
+} from '@/editor/storage/session_store'
 import { Logo, Icon } from './design_icons'
 import { HistoryDrawer, type SaveStatus } from './history_drawer'
+import { RecentPhotos } from './recent_photos'
 import {
 	drawVariant,
 	mapTones,
@@ -43,6 +52,8 @@ import {
 	type ToneSample,
 } from './tone_preview'
 import './editor_root.css'
+import { Slider } from './slider'
+import { MaskEditor, MaskToggle, MaskIcon } from './mask_editor'
 
 const DEFAULT_EXPORT_CAPABILITIES: ExportCapabilities = {
 	jpeg: false,
@@ -98,11 +109,6 @@ const devicePixelRatio = (): number => {
 	return Number.isFinite(window.devicePixelRatio)
 		? Math.max(1, window.devicePixelRatio)
 		: 1
-}
-
-interface TritonizerParams {
-	readonly sigmoidMidpoint: number
-	readonly sigmoidStrength: number
 }
 
 type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif' | 'tiff'
@@ -295,7 +301,7 @@ function rgbToHex(color: RGB): string {
 
 function createTritonizerPath(
 	state: EditorGraphState,
-	params: TritonizerParams,
+	edit: Edit,
 	colors: readonly RGB[]
 ): readonly PipelineNode[] {
 	const rootNode = state.nodes.get(state.document.rootNodeId)
@@ -310,11 +316,7 @@ function createTritonizerPath(
 			parentId: rootNode.id,
 			op: {
 				type: 'tritonizer',
-				params: {
-					colors,
-					sigmoidMidpoint: params.sigmoidMidpoint,
-					sigmoidStrength: params.sigmoidStrength,
-				},
+				params: renderParams(edit, colors),
 			},
 			createdAt: Date.now(),
 		},
@@ -371,6 +373,8 @@ function generatePermutations(
 
 interface Source {
 	id: ReturnType<typeof createAssetId>
+	key: string
+	preview: string | undefined
 	graph: EditorGraphState
 	url: string
 	name: string
@@ -378,6 +382,26 @@ interface Source {
 	width: number
 	height: number
 	sample: ToneSample
+}
+
+function photoPreview(image: HTMLImageElement) {
+	// A small original is enough to recognize a photo regardless of the
+	// current palette. Failure here should never block opening the original.
+	try {
+		const thumb = document.createElement('canvas')
+		const scale = Math.min(
+			1,
+			132 / Math.max(image.naturalWidth, image.naturalHeight)
+		)
+		thumb.width = Math.max(1, Math.round(image.naturalWidth * scale))
+		thumb.height = Math.max(1, Math.round(image.naturalHeight * scale))
+		const context = thumb.getContext('2d')
+		if (!context) return
+		context.drawImage(image, 0, 0, thumb.width, thumb.height)
+		return thumb.toDataURL('image/jpeg', 0.8)
+	} catch {
+		return
+	}
 }
 
 const defaultEdit: Edit = {
@@ -415,42 +439,6 @@ const toneLabel = (i: number, count: number) =>
 			: count === 3
 				? 'Midtones'
 				: 'Tone ' + (i + 1)
-
-const Slider: Component<{
-	label: string
-	min: number
-	max: number
-	step: number
-	value: number
-	format?: (v: number) => string
-	onInput: (value: number) => void
-}> = (props) => (
-	<label class="slider">
-		<span>
-			{props.label}
-			<output>
-				{props.format ? props.format(props.value) : props.value}
-			</output>
-		</span>
-		<input
-			type="range"
-			aria-label={props.label}
-			min={props.min}
-			max={props.max}
-			step={props.step}
-			value={props.value}
-			disabled={props.min === props.max}
-			style={{
-				'--progress':
-					(props.max === props.min
-						? 100
-						: (100 * (props.value - props.min)) /
-							(props.max - props.min)) + '%',
-			}}
-			onInput={(e) => props.onInput(e.currentTarget.valueAsNumber)}
-		/>
-	</label>
-)
 
 const Mosaic: Component<{ colors: readonly RGB[] }> = (props) => (
 	<div class="mosaic" aria-hidden="true">
@@ -491,6 +479,10 @@ export const EditorRoot: Component = () => {
 	)
 	const [timeline, setTimeline] = createSignal<EditHistory>()
 	const [historyOpen, setHistoryOpen] = createSignal(false)
+	const [recentOpen, setRecentOpen] = createSignal(false)
+	const [editingMask, setEditingMask] = createSignal(false)
+	const mask = createMemo(() => edit().mask)
+	const maskOpen = () => editingMask() && !!mask()
 	const [gesture, setGesture] = createSignal<{
 		key: string
 		label: string
@@ -573,6 +565,8 @@ export const EditorRoot: Component = () => {
 	let file!: HTMLInputElement
 	let filteredButton!: HTMLButtonElement
 	let canvas!: HTMLCanvasElement
+	let art!: HTMLDivElement
+	let maskButton!: HTMLButtonElement
 	let stage!: HTMLDivElement
 	let list!: HTMLDivElement
 	let dialog!: HTMLDialogElement
@@ -594,6 +588,7 @@ export const EditorRoot: Component = () => {
 	let variantFrame = 0
 	let lastTone: {
 		sample: ToneSample
+		mask: ToneMask | undefined
 		midpoint: number
 		strength: number
 		count: number
@@ -644,11 +639,64 @@ export const EditorRoot: Component = () => {
 				return
 			}
 			setGesture({ key, label, detail })
+			// A paused brush or gradient is one edit until pointerup.
+			if (key === 'mask-drag') return
 			// Some pickers and scripted inputs omit change. Never split a held slider.
 			gestureTimer = window.setTimeout(() => {
 				if (!document.querySelector('input[type="range"]:active'))
 					finishGesture()
 			}, 500)
+		})
+	}
+
+	function changeMask(
+		next: ToneMask,
+		label: string,
+		detail: string,
+		key = ''
+	) {
+		update({ ...edit(), mask: next }, label, detail, key)
+	}
+
+	function toggleMask() {
+		const current = mask()
+		if (!current) return
+		changeMask(
+			{ ...current, enabled: !current.enabled },
+			current.enabled ? 'Disabled mask' : 'Enabled mask',
+			'Local adjustments'
+		)
+	}
+
+	function openMask() {
+		if (!source() || busy()) return
+		batch(() => {
+			finishGesture()
+			if (!mask())
+				changeMask(
+					createToneMask(toneMidpoint(), source()!.height),
+					'Added mask',
+					'Feathered gradient'
+				)
+			else applyEffect()
+			setSelectedTab('Tone')
+			setEditingMask(true)
+		})
+	}
+
+	function closeMask() {
+		finishGesture()
+		setEditingMask(false)
+		maskButton.focus({ preventScroll: true })
+		maskButton.scrollIntoView({ block: 'nearest' })
+	}
+
+	function cancelMaskDrag() {
+		const previous = timeline()
+		if (!previous || gesture()?.key !== 'mask-drag') return
+		batch(() => {
+			setEdit(currentStep(previous).edit)
+			setGesture(undefined)
 		})
 	}
 
@@ -662,6 +710,7 @@ export const EditorRoot: Component = () => {
 				return
 			setTimeline(next)
 			setEdit(currentStep(next).edit)
+			if (!currentStep(next).edit.mask) setEditingMask(false)
 			applyEffect()
 		})
 		list.children[activeIndex()]?.scrollIntoView({
@@ -676,6 +725,7 @@ export const EditorRoot: Component = () => {
 			if (!timeline()) return
 			setFullView(false)
 			setVariantMenu(false)
+			setEditingMask(false)
 		}
 		setHistoryOpen(open)
 		if (!open) {
@@ -762,30 +812,102 @@ export const EditorRoot: Component = () => {
 		setZoom(1)
 		setOffset({ x: 0, y: 0 })
 	}
-	function zoomBy(factor: number) {
-		const next = clampNumber(zoom() * factor, 0.5, 5)
-		setZoom(next)
-		const maxX = Math.max(0, (fit().w * next - viewport().width) / 2)
-		const maxY = Math.max(0, (fit().h * next - viewport().height) / 2)
-		setOffset(({ x, y }) => ({
-			x: clampNumber(x, -maxX, maxX),
-			y: clampNumber(y, -maxY, maxY),
-		}))
+	const maxZoom = () => Math.max(5, 8 / Math.max(0.0001, scale()))
+	// The fitted photo can be much narrower than its viewport. Let it move
+	// from the first zoom step so the point under the cursor stays put.
+	function panLimits(at: number) {
+		return {
+			x: Math.max(
+				0,
+				(fit().w * at - Math.min(fit().w, viewport().width)) / 2
+			),
+			y: Math.max(
+				0,
+				(fit().h * at - Math.min(fit().h, viewport().height)) / 2
+			),
+		}
+	}
+	function zoomBy(factor: number, anchor = { x: 0, y: 0 }) {
+		const next = clampNumber(zoom() * factor, 0.5, maxZoom())
+		const ratio = next / zoom()
+		const limit = panLimits(next)
+		batch(() => {
+			setZoom(next)
+			setOffset(({ x, y }) => ({
+				x: clampNumber(
+					anchor.x + (x - anchor.x) * ratio,
+					-limit.x,
+					limit.x
+				),
+				y: clampNumber(
+					anchor.y + (y - anchor.y) * ratio,
+					-limit.y,
+					limit.y
+				),
+			}))
+		})
+	}
+
+	let lastPointer: { x: number; y: number } | undefined
+	function rememberPointer(e: PointerEvent) {
+		if (maskOpen()) lastPointer = { x: e.clientX, y: e.clientY }
+	}
+	function wheelZoom(e: WheelEvent) {
+		if (
+			!maskOpen() ||
+			fullView() ||
+			busy() ||
+			!e.deltaY ||
+			e.buttons ||
+			gesture()?.key === 'mask-drag'
+		)
+			return
+		e.preventDefault()
+		const rect = art.getBoundingClientRect()
+		const pixels =
+			e.deltaY *
+			(e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport().height : 1)
+		// Wheel events may have integer coordinates even on high-DPI displays.
+		const anchor =
+			lastPointer &&
+			Math.abs(e.clientX - lastPointer.x) < 1 &&
+			Math.abs(e.clientY - lastPointer.y) < 1
+				? lastPointer
+				: { x: e.clientX, y: e.clientY }
+		zoomBy(
+			Math.exp(
+				clampNumber(-pixels * (e.ctrlKey ? 0.01 : 0.003), -0.7, 0.7)
+			),
+			{
+				x: anchor.x - rect.left - rect.width / 2 + offset().x,
+				y: anchor.y - rect.top - rect.height / 2 + offset().y,
+			}
+		)
 	}
 
 	function pan(e: PointerEvent) {
 		if (zoom() <= 1 || e.button !== 0) return
 		const target = e.currentTarget as HTMLElement
 		target.setPointerCapture(e.pointerId)
-		const x = offset().x - e.clientX
-		const y = offset().y - e.clientY
-		const maxX = Math.max(0, (fit().w * zoom() - viewport().width) / 2)
-		const maxY = Math.max(0, (fit().h * zoom() - viewport().height) / 2)
-		target.onpointermove = (move) =>
+		const { x, y } = offset()
+		const limit = panLimits(zoom())
+		target.onpointermove = (move) => {
+			const dx = move.clientX - e.clientX,
+				dy = move.clientY - e.clientY
+			const horizontal = Math.abs(dx) >= Math.abs(dy)
 			setOffset({
-				x: clampNumber(x + move.clientX, -maxX, maxX),
-				y: clampNumber(y + move.clientY, -maxY, maxY),
+				x: clampNumber(
+					x + (move.shiftKey && !horizontal ? 0 : dx),
+					-limit.x,
+					limit.x
+				),
+				y: clampNumber(
+					y + (move.shiftKey && horizontal ? 0 : dy),
+					-limit.y,
+					limit.y
+				),
 			})
+		}
 		target.onpointerup = target.onpointercancel = () => {
 			target.onpointermove =
 				target.onpointerup =
@@ -797,24 +919,44 @@ export const EditorRoot: Component = () => {
 	async function load(
 		input: File | null,
 		name: string,
-		restored?: EditSession
+		restored?: EditSession,
+		recentKey?: string
 	) {
 		if (busy() || !playing) return
+		finishGesture()
 		setOpening(true)
 		setError('')
-		const id =
-			restored?.history.graph.document.sourceAssetId ?? createAssetId()
+		const startup = !!restored
+		let id = createAssetId()
 		let url = ''
 		try {
 			// A File or slice can still refer to a path on disk. Read once
 			// so moving the original cannot break this preview or a reload.
-			const file = input
+			let file = input
 				? {
 						bytes: await input.arrayBuffer(),
 						type: input.type,
 						lastModified: input.lastModified,
 					}
 				: (restored?.file ?? null)
+			if (!restored && store) {
+				// Opening the same bytes under another name continues the same
+				// graph. A changed file gets its own original and history.
+				const key =
+					recentKey ?? (input ? await store.find(file) : undefined)
+				if (key) {
+					const current = source()
+					if (current?.key === key) {
+						if (input && name !== current.name)
+							setSource({ ...current, name })
+						return
+					}
+					restored = await store.reopen(key)
+					file = restored.file
+					name = input?.name ?? restored.name
+				}
+			}
+			id = restored?.history.graph.document.sourceAssetId ?? id
 			const blob = file
 				? new File([file.bytes], name, file)
 				: await sampleBlob()
@@ -847,19 +989,27 @@ export const EditorRoot: Component = () => {
 				throw new Error('The saved image dimensions changed.')
 			const previous = source()
 			const history =
-				restored?.history ?? createEditHistory(graph, edit())
-			// Only replace the last good session once both decoders succeed.
-			// Finish the initial file write before making the photo editable.
+				restored?.history ??
+				createEditHistory(graph, withoutMask(edit()))
+			// Make the new photo current only after both decoders succeed.
+			const key = photoKey({ history, file })
+			const preview = photoPreview(image)
 			loadingPhoto = true
-			if (!restored && rememberPhoto() && store)
-				await save({
-					name,
-					file,
-					history,
-					mode: 'original',
-					historyOpen: historyOpen(),
-					tab: selectedTab(),
-				})
+			const remember = store?.enabled ?? rememberPhoto()
+			if (store && remember && (!startup || store.needsPreview))
+				await save(
+					{
+						name,
+						file,
+						history,
+						mode: restored?.mode ?? 'original',
+						historyOpen: restored?.historyOpen ?? historyOpen(),
+						tab: restored?.tab ?? selectedTab(),
+					},
+					preview
+				)
+			else if (startup) setSaveStatus('saved')
+			else if (!remember) setSaveStatus('off')
 			if (input && !store && !error())
 				setError(
 					'This tab can’t save the photo and history. Export before reloading.'
@@ -873,6 +1023,7 @@ export const EditorRoot: Component = () => {
 			batch(() => {
 				window.clearTimeout(gestureTimer)
 				setGesture(undefined)
+				setEditingMask(false)
 				setTimeline(history)
 				setEdit(currentStep(history).edit)
 				if (restored) {
@@ -881,13 +1032,24 @@ export const EditorRoot: Component = () => {
 						setSelectedTab(restored.tab)
 						setShowTip(false)
 					}
-					setSaveStatus('saved')
 				}
-				setMode(resumeView ? restored.mode : 'original')
+				setRememberPhoto(remember)
+				setMode(restored && resumeView ? restored.mode : 'original')
 				setPeek(false)
 				fitImage()
 				setDrawing(true)
-				setSource({ id, graph, url, name, width, height, sample, file })
+				setSource({
+					id,
+					key,
+					preview,
+					graph,
+					url,
+					name,
+					width,
+					height,
+					sample,
+					file,
+				})
 			})
 			if (restored)
 				list.children[activeIndex()]?.scrollIntoView({
@@ -919,7 +1081,7 @@ export const EditorRoot: Component = () => {
 				void orchestrator.disposeAsset(id)
 			}
 			setError(
-				restored
+				restored || recentKey
 					? 'Could not reopen the saved photo. Choose a file or try the sample.'
 					: 'This image could not be opened. Try a PNG, JPEG or WebP file.'
 			)
@@ -1044,6 +1206,7 @@ export const EditorRoot: Component = () => {
 		const rows = variants()
 		const midpoint = toneMidpoint()
 		const strength = toneStrength()
+		const selection = mask()
 		const count = length()
 		if (!sample) return
 		if (variantFrame) cancelAnimationFrame(variantFrame)
@@ -1054,6 +1217,7 @@ export const EditorRoot: Component = () => {
 				lastTone.sample !== sample ||
 				lastTone.midpoint !== midpoint ||
 				lastTone.strength !== strength ||
+				lastTone.mask !== selection ||
 				lastTone.count !== count
 			) {
 				lastTone = {
@@ -1061,7 +1225,8 @@ export const EditorRoot: Component = () => {
 					midpoint,
 					strength,
 					count,
-					map: mapTones(sample, midpoint, strength, count),
+					mask: selection,
+					map: mapTones(sample, midpoint, strength, count, selection),
 				}
 			}
 			const map = lastTone.map
@@ -1076,8 +1241,8 @@ export const EditorRoot: Component = () => {
 	createEffect(() => {
 		persistSettings({
 			palette: colors(),
-			sigmoidMidpoint: edit().sigmoidMidpoint,
-			sigmoidStrength: edit().sigmoidStrength,
+			sigmoidMidpoint: toneMidpoint(),
+			sigmoidStrength: toneStrength(),
 			previewLimit: limit(),
 			previewPermutationDepth: depth(),
 			effectTipSeen: !showTip() || !!source(),
@@ -1088,11 +1253,14 @@ export const EditorRoot: Component = () => {
 		})
 	})
 
-	function save(session: EditSession | null) {
+	function save(session: EditSession | null, preview?: string) {
 		if (!store) return
 		const version = ++saveVersion
 		setSaveStatus('saving')
-		return store.write(session).then(
+		const task = session
+			? store.write(session, preview)
+			: store.disable(source()!.key)
+		return task.then(
 			() => {
 				if (version === saveVersion)
 					setSaveStatus(session ? 'saved' : 'off')
@@ -1110,7 +1278,7 @@ export const EditorRoot: Component = () => {
 					setSaveStatus('failed')
 					setError(
 						session
-							? 'Could not save this photo and history. Export before reloading.'
+							? 'Could not save this photo. Export it before switching or reloading. You can free space in Recent photos.'
 							: 'Could not remove the saved copy from this browser.'
 					)
 				}
@@ -1131,8 +1299,18 @@ export const EditorRoot: Component = () => {
 			historyOpen: historyOpen(),
 			tab: selectedTab(),
 		}
-		if (!loadingPhoto) void save(snapshot)
+		if (!loadingPhoto) void save(snapshot, src.preview)
 	})
+
+	async function removePhoto(photo: RecentPhoto) {
+		if (!store) throw new Error('Storage unavailable')
+		await store.remove(photo)
+		if (source()?.key === photo.key) {
+			// Forget this copy without turning off saving for future imports.
+			setRememberPhoto(false)
+			setSaveStatus('off')
+		}
+	}
 
 	function toggleSaving(enabled: boolean) {
 		setRememberPhoto(enabled)
@@ -1183,6 +1361,7 @@ export const EditorRoot: Component = () => {
 
 	function resetAdjustments() {
 		batch(() => {
+			setEditingMask(false)
 			update(defaultEdit, 'Reset adjustments', 'Signal · Default tone')
 			fitImage()
 		})
@@ -1251,10 +1430,11 @@ export const EditorRoot: Component = () => {
 	}
 
 	function keyDown(event: KeyboardEvent) {
-		if (dialog.open) return
+		if (dialog.open || recentOpen() || opening()) return
 		if (event.key === 'Escape') {
 			if (variantMenu()) setVariantMenu(false)
 			else if (fullView()) setFullView(false)
+			else if (maskOpen()) closeMask()
 			else if (historyOpen()) toggleHistory(false)
 			else if (error()) setError('')
 			else if (tipVisible()) dismissTip()
@@ -1288,6 +1468,15 @@ export const EditorRoot: Component = () => {
 			return
 		}
 		if (event.target instanceof HTMLInputElement) return
+		if (event.key.toLowerCase() === 'm' && !event.altKey && !event.repeat) {
+			if (maskOpen()) closeMask()
+			else if (source() && !busy()) {
+				setHistoryOpen(false)
+				setFullView(false)
+				openMask()
+			}
+			return
+		}
 		if (
 			event.code === 'Space' &&
 			!(event.target instanceof HTMLButtonElement)
@@ -1348,6 +1537,8 @@ export const EditorRoot: Component = () => {
 		window.addEventListener('pagehide', checkpoint)
 		document.addEventListener('visibilitychange', hidden)
 		window.addEventListener('pointerdown', dismiss)
+		stage.addEventListener('wheel', wheelZoom, { passive: false })
+		stage.addEventListener('pointermove', rememberPointer)
 		void detectExportCapabilities().then((value) => {
 			setCaps(value)
 			if (!capabilityForFormat(value, format())) setFormat('png')
@@ -1366,6 +1557,8 @@ export const EditorRoot: Component = () => {
 			document.removeEventListener('visibilitychange', hidden)
 			store?.close()
 			window.removeEventListener('pointerdown', dismiss)
+			stage.removeEventListener('wheel', wheelZoom)
+			stage.removeEventListener('pointermove', rememberPointer)
 			const src = source()
 			if (src) URL.revokeObjectURL(src.url)
 			orchestrator.dispose()
@@ -1391,6 +1584,7 @@ export const EditorRoot: Component = () => {
 	return (
 		<main
 			class="app"
+			inert={opening()}
 			classList={{ focus: fullView(), 'first-visit': firstVisit }}
 			data-tab={historyOpen() ? 'History' : selectedTab()}
 			onChange={(event) => {
@@ -1403,7 +1597,7 @@ export const EditorRoot: Component = () => {
 			onDragOver={(e) => {
 				if (!e.dataTransfer?.types.includes('Files')) return
 				e.preventDefault()
-				if (!busy()) setDropping(true)
+				if (!busy() && !recentOpen()) setDropping(true)
 			}}
 			onDragLeave={(e) => {
 				if (!e.relatedTarget) setDropping(false)
@@ -1411,7 +1605,7 @@ export const EditorRoot: Component = () => {
 			onDrop={(e) => {
 				e.preventDefault()
 				setDropping(false)
-				if (!busy()) openFile(e.dataTransfer?.files[0])
+				if (!busy() && !recentOpen()) openFile(e.dataTransfer?.files[0])
 			}}
 		>
 			<input
@@ -1432,16 +1626,37 @@ export const EditorRoot: Component = () => {
 						<span>Tritonize</span>
 					</h1>
 					<i class="separator" />
-					<button
-						class="open"
-						title="Open an image (⌘O)"
-						aria-label="Open image"
-						disabled={busy()}
-						onClick={() => file.click()}
-					>
-						<Icon name="open" size={18} />
-						<span>Open</span>
-					</button>
+					<div class="open-group">
+						<button
+							class="open"
+							title="Open an image (⌘O)"
+							aria-label="Open image"
+							disabled={busy()}
+							onClick={() => file.click()}
+						>
+							<Icon name="open" size={18} />
+							<span>Open</span>
+						</button>
+						<button
+							class="recent-trigger"
+							aria-label="Recent photos"
+							title="Recent photos"
+							aria-haspopup="dialog"
+							disabled={
+								busy() ||
+								saveStatus() === 'unavailable' ||
+								saveStatus() === 'conflict'
+							}
+							onClick={() => {
+								finishGesture()
+								setPeek(false)
+								setRecentOpen(true)
+							}}
+						>
+							<span>Recent</span>
+							<Icon name="right" size={14} />
+						</button>
+					</div>
 					<span class="filename" title={source()?.name}>
 						{source()?.name}
 					</span>
@@ -1559,9 +1774,12 @@ export const EditorRoot: Component = () => {
 				>
 					<div class="bounds" ref={stage}>
 						<div
+							ref={art}
 							class="art"
 							classList={{
 								unseen: !source() || waitingForFilter(),
+								'pixel-zoom':
+									maskOpen() && scale() * zoom() >= 2,
 							}}
 							style={{
 								width: fit().w + 'px',
@@ -1647,7 +1865,7 @@ export const EditorRoot: Component = () => {
 						<button
 							class="icon"
 							aria-label="Zoom in"
-							disabled={zoom() >= 5 || !source()}
+							disabled={zoom() >= maxZoom() || !source()}
 							onClick={() => zoomBy(1.25)}
 						>
 							<Icon name="add" size={16} />
@@ -1722,6 +1940,7 @@ export const EditorRoot: Component = () => {
 							}
 							onClick={() => {
 								setHistoryOpen(false)
+								setEditingMask(false)
 								setSelectedTab(tab)
 							}}
 						>
@@ -1740,7 +1959,40 @@ export const EditorRoot: Component = () => {
 				</button>
 			</nav>
 
-			<aside class="inspector" aria-label="Adjustments">
+			<aside
+				class="inspector"
+				aria-label="Adjustments"
+				classList={{ 'editing-mask': maskOpen() }}
+			>
+				<Show when={editingMask() && mask()}>
+					{(current) => (
+						<MaskEditor
+							mask={current()}
+							photo={source()!}
+							offset={offset()}
+							viewport={viewport()}
+							art={art}
+							width={fit().w}
+							height={fit().h}
+							zoom={zoom()}
+							visible={!original() && !fullView() && !busy()}
+							onFilter={applyEffect}
+							onEdit={changeMask}
+							onCommit={finishGesture}
+							onCancel={cancelMaskDrag}
+							onToggle={toggleMask}
+							onDone={closeMask}
+							onRemove={() => {
+								update(
+									withoutMask(edit()),
+									'Removed mask',
+									'Global tone only'
+								)
+								closeMask()
+							}}
+						/>
+					)}
+				</Show>
 				<div class="palette-block">
 					<div class="section-title">
 						<h2>
@@ -1984,26 +2236,47 @@ export const EditorRoot: Component = () => {
 							<span class="desktop-summary">Tone</span>
 							<span class="mobile-summary">Luminance</span>
 						</h2>
-						<button
-							class="icon"
-							aria-label="Reset tone"
-							title="Reset tone"
-							onClick={() =>
-								update(
-									{
-										...edit(),
-										sigmoidMidpoint:
-											DEFAULT_SIGMOID_MIDPOINT,
-										sigmoidStrength:
-											DEFAULT_SIGMOID_STRENGTH,
-									},
-									'Reset tone',
-									'Default midpoint and strength'
-								)
-							}
-						>
-							<Icon name="reset" size={16} />
-						</button>
+						<div class="inline">
+							<Show when={mask()}>
+								{(current) => (
+									<MaskToggle
+										enabled={current().enabled}
+										onToggle={toggleMask}
+									/>
+								)}
+							</Show>
+							<button
+								class="mask-open"
+								ref={maskButton}
+								disabled={!source() || busy()}
+								aria-keyshortcuts="M"
+								title="Edit a local adjustment mask (M)"
+								onClick={openMask}
+							>
+								<MaskIcon name="gradient" />
+								{mask() ? 'Edit mask' : 'Add mask'}
+							</button>
+							<button
+								class="icon"
+								aria-label="Reset tone"
+								title="Reset tone"
+								onClick={() =>
+									update(
+										{
+											...edit(),
+											sigmoidMidpoint:
+												DEFAULT_SIGMOID_MIDPOINT,
+											sigmoidStrength:
+												DEFAULT_SIGMOID_STRENGTH,
+										},
+										'Reset tone',
+										'Default midpoint and strength'
+									)
+								}
+							>
+								<Icon name="reset" size={16} />
+							</button>
+						</div>
 					</div>
 					<div
 						class="histogram"
@@ -2183,6 +2456,20 @@ export const EditorRoot: Component = () => {
 				</div>
 			</Show>
 
+			<Show when={recentOpen() && store}>
+				{(storage) => (
+					<RecentPhotos
+						read={() => storage().recent()}
+						current={source()?.key}
+						onClose={() => setRecentOpen(false)}
+						onSelect={(photo) =>
+							void load(null, photo.name, undefined, photo.key)
+						}
+						onRemove={removePhoto}
+						onOpen={() => file.click()}
+					/>
+				)}
+			</Show>
 			<dialog
 				ref={dialog}
 				class="export-dialog"

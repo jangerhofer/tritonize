@@ -183,7 +183,8 @@ export const HistoryDrawer: Component<{
 									sample(),
 									sigmoidMidpoint,
 									sigmoidStrength,
-									colors.length
+									colors.length,
+									step.edit.mask
 								),
 								colors
 							)
@@ -261,7 +262,7 @@ export const HistoryDrawer: Component<{
 			</Show>
 			<label
 				class="history-save"
-				title="Turning this off removes the saved photo and history. You can keep editing in this tab."
+				title="Turning this off removes the open photo and its history from this browser and pauses saving. Other saved photos stay available."
 			>
 				<span>
 					Save in this browser

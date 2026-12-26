@@ -1,0 +1,242 @@
+.open-group {
+	display: flex;
+	flex: none;
+	align-items: stretch;
+}
+.open-group .open {
+	border-radius: 7px 0 0 7px;
+}
+.recent-trigger {
+	padding: 0 9px;
+	font-size: 12px;
+	color: #cccdd4;
+	background: #2a2a2e;
+	border: 1px solid #47474b;
+	border-left: none;
+	border-radius: 0 7px 7px 0;
+	gap: 3px;
+}
+.recent-trigger svg {
+	transform: rotate(90deg);
+}
+.recent-dialog {
+	width: min(490px, calc(100vw - 28px));
+	max-width: none;
+	max-height: min(650px, 100dvh - 36px);
+	padding: 0;
+	border: 1px solid #48484e;
+	border-radius: 16px;
+	background: var(--surface);
+	color: #f0f0f1;
+	box-shadow: 0 20px 80px #0007;
+}
+.recent-dialog[open],
+.recent-library:not([hidden]) {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.recent-dialog::backdrop {
+	background: #060607aa;
+}
+.recent-dialog header,
+.recent-dialog footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 14px 18px 14px 22px;
+}
+.recent-dialog header {
+	border-bottom: 1px solid var(--line);
+}
+.recent-dialog h2 {
+	font-size: 17px;
+}
+.recent-search {
+	margin: 12px 20px 4px;
+	border: 1px solid #424247;
+	border-radius: 7px;
+	background: #18181b;
+	padding: 8px 10px;
+	color: inherit;
+	flex: none;
+}
+.recent-dialog ul {
+	margin: 0;
+	overflow-y: auto;
+	padding: 8px;
+	overscroll-behavior: contain;
+}
+.recent-dialog ul:empty {
+	display: none;
+}
+.recent-dialog li {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 4px 2px 0;
+}
+.recent-select {
+	justify-content: flex-start;
+	padding: 8px 12px;
+	border-radius: 10px;
+	min-width: 0;
+	gap: 14px;
+	text-align: left;
+	flex: 1;
+}
+.recent-select[aria-current='true'] {
+	background: #ff745711;
+}
+.recent-preview {
+	width: 58px;
+	height: 58px;
+	flex: none;
+	display: grid;
+	place-items: center;
+	background: #151517;
+	border-radius: 7px;
+	overflow: hidden;
+}
+.recent-preview img {
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+	min-height: 0;
+	object-fit: contain;
+}
+.recent-info {
+	flex: auto;
+	min-width: 0;
+}
+.recent-info strong,
+.recent-confirm strong {
+	display: block;
+	font-weight: 570;
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+.recent-info small {
+	display: block;
+	color: #b8b8c1;
+	font-weight: 400;
+	font-size: 12px;
+	margin-top: 6px;
+}
+.recent-current {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12px;
+	color: #ff927d;
+}
+.recent-remove {
+	width: 36px;
+	height: 36px;
+	color: #aaaab2;
+}
+.recent-remove:not(:disabled):hover {
+	color: #ff927d;
+}
+.recent-dialog p {
+	font-size: 12px;
+	line-height: 1.45;
+	color: #bdbdc5;
+}
+.recent-library > p {
+	padding: 24px 22px;
+}
+.recent-dialog [role='alert'] {
+	color: #ff927d;
+}
+.recent-dialog footer {
+	border-top: 1px solid var(--line);
+	background: #1c1c1f;
+	padding-block: 16px;
+}
+.recent-open,
+.recent-cancel {
+	flex: none;
+	background: var(--surface-2);
+	border: 1px solid #47474b;
+	height: 34px;
+	padding: 0 12px;
+}
+.recent-confirm {
+	overflow-y: auto;
+}
+.recent-confirm > div {
+	padding: 22px 22px 0;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	overflow-wrap: anywhere;
+}
+.recent-confirm > p {
+	padding: 18px 22px 22px;
+	font-size: 13px;
+}
+.recent-confirm footer {
+	justify-content: flex-end;
+	gap: 10px;
+}
+.recent-confirm .primary {
+	font-size: 13px;
+	padding: 0 12px;
+}
+@media (max-width: 1100px) {
+	.recent-trigger span {
+		display: none;
+	}
+}
+@media (min-width: 801px) and (max-width: 875px) {
+	.open-group .open span {
+		display: none;
+	}
+}
+@media (max-width: 800px) {
+	.recent-trigger {
+		padding: 0;
+		width: 29px;
+		background: none;
+		border: none;
+	}
+	.recent-trigger svg {
+		width: 16px;
+		height: 16px;
+	}
+}
+@media (max-width: 430px) {
+	.recent-dialog header,
+	.recent-dialog footer {
+		padding: 12px 14px;
+		gap: 10px;
+	}
+	.recent-dialog li {
+		padding-right: 0;
+	}
+	.recent-select {
+		padding: 8px;
+		gap: 10px;
+	}
+	.recent-preview {
+		width: 48px;
+		height: 48px;
+	}
+	.recent-info small {
+		font-size: 11px;
+	}
+	.recent-current span {
+		display: none;
+	}
+	.recent-open {
+		font-size: 12px;
+		padding: 0 9px;
+	}
+}
+@media (max-width: 380px) {
+	.file-group h1 {
+		display: none;
+	}
+}
